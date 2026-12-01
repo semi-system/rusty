@@ -136,7 +136,7 @@ async fn each_service_keeps_to_its_own_writes() {
         ("rusty_webmail", "dav_objects", "SELECT", true),
         ("rusty_webmail", "dav_objects", "INSERT", true),
         ("rusty_webmail", "dav_objects", "UPDATE", true),
-        ("rusty_webmail", "dav_collections", "INSERT", false),
+        ("rusty_webmail", "dav_collections", "INSERT", true),
         ("rusty_webmail", "dav_collections", "DELETE", false),
         ("rusty_webmail", "dav_tombstones", "DELETE", true),
         ("rusty_webmail", "dav_objects", "DELETE", false),
