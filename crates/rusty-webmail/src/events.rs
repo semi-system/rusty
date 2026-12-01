@@ -158,6 +158,10 @@ async fn create(app: &WebmailApp, req: Request) -> Response {
     rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut random);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
     let Ok((uid, object)) = build(&e, random, now) else { return error(400, "invalid") };
+    // A person who has no calendar yet gets the defaults first (the same step the DAV service takes when a client first asks).
+    if app.dav.ensure_defaults(session.account_id()).await.is_err() {
+        return error(503, "busy");
+    }
     let Ok(calendars) = app.dav.collections(session.account_id(), "calendar").await else { return error(503, "busy") };
     let Some(cal) = calendars.iter().find(|c| c.name == "default").or(calendars.first()) else { return error(409, "no_calendar") };
     match app.dav.put(cal.id, &object, &rusty_store::DavPrecondition::Absent).await {

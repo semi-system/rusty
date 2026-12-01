@@ -658,9 +658,13 @@ async fn a_vcf_file_is_imported_into_the_address_book_and_is_what_the_composer_a
     assert!(matches!(no_csrf.status, 401 | 403), "{}", no_csrf.status);
     assert_eq!(s.post(r.addr, "/api/v1/contacts/import", serde_json::json!({ "vcf": "nothing here" })).await.status, 400);
     assert_eq!(s.post(r.addr, "/api/v1/contacts/import", serde_json::json!({ "nope": 1 })).await.status, 400);
+    // A person who has never used a CalDAV or CardDAV client has no address book yet: the import makes the defaults first, as the DAV service does.
     let (bob_cookie, bob_csrf) = sign_in(r.addr, "bob@one.test", "another-long-password-2").await;
-    let nobook = call(r.addr, "POST", "/api/v1/contacts/import", &[("Cookie", &bob_cookie), ("Content-Type", "application/json"), ("Origin", ORIGIN), ("X-CSRF-Token", &bob_csrf)], Some(&serde_json::json!({ "vcf": vcf }).to_string())).await;
-    assert_eq!(nobook.status, 409, "bob has no address book: the DAV service makes it, not the webmail");
+    let first = call(r.addr, "POST", "/api/v1/contacts/import", &[("Cookie", &bob_cookie), ("Content-Type", "application/json"), ("Origin", ORIGIN), ("X-CSRF-Token", &bob_csrf)], Some(&serde_json::json!({ "vcf": vcf }).to_string())).await;
+    assert_eq!((first.status, first.json()["imported"].as_i64()), (200, Some(2)), "{}", first.text());
+    // A person who removed their address book (and kept a calendar) gets a 409: the webmail does not make a book the person removed.
+    dav.delete_collection(r.alice_id, "addressbook", "default").await.unwrap();
+    assert_eq!(s.post(r.addr, "/api/v1/contacts/import", serde_json::json!({ "vcf": vcf })).await.status, 409);
 }
 
 #[tokio::test]
@@ -680,12 +684,15 @@ async fn a_new_event_is_added_to_the_default_calendar_and_is_what_the_agenda_lis
     // The calendar's change count moved, so a CalDAV client syncs it.
     let cal = dav.collection(r.alice_id, "calendar", "default").await.unwrap().unwrap();
     assert!(cal.revision >= 1, "{}", cal.revision);
-    // Refused: no title, an end before the start, no session or token; and a person with no calendar gets a 409.
+    // Refused: no title, an end before the start, no session or token.
     assert_eq!(s.post(r.addr, "/api/v1/events", serde_json::json!({ "summary": "", "start": start, "end": end })).await.status, 400);
     assert_eq!(s.post(r.addr, "/api/v1/events", serde_json::json!({ "summary": "x", "start": end, "end": start })).await.status, 400);
     assert_eq!(call(r.addr, "POST", "/api/v1/events", &[("Content-Type", "application/json"), ("Origin", ORIGIN)], Some("{}")).await.status, 401);
+    // A person with no calendar yet gets the defaults on the first event; one who removed their calendar (and kept an address book) gets a 409.
     let (bob_cookie, bob_csrf) = sign_in(r.addr, "bob@one.test", "another-long-password-2").await;
     let body = serde_json::json!({ "summary": "x", "start": start, "end": end }).to_string();
-    let nocal = call(r.addr, "POST", "/api/v1/events", &[("Cookie", &bob_cookie), ("Content-Type", "application/json"), ("Origin", ORIGIN), ("X-CSRF-Token", &bob_csrf)], Some(&body)).await;
-    assert_eq!(nocal.status, 409, "the DAV service makes the calendar, not the webmail");
+    let first = call(r.addr, "POST", "/api/v1/events", &[("Cookie", &bob_cookie), ("Content-Type", "application/json"), ("Origin", ORIGIN), ("X-CSRF-Token", &bob_csrf)], Some(&body)).await;
+    assert_eq!(first.status, 201, "{}", first.text());
+    dav.delete_collection(r.alice_id, "calendar", "default").await.unwrap();
+    assert_eq!(s.post(r.addr, "/api/v1/events", serde_json::json!({ "summary": "x", "start": start, "end": end })).await.status, 409);
 }

@@ -166,7 +166,8 @@ BEGIN
     GRANT SELECT ON dav_collections, dav_objects TO rusty_webmail;   -- the composer suggests the contacts of the person and the agenda lists their events (docs/design-caldav-carddav.md)
     GRANT INSERT, UPDATE ON dav_objects TO rusty_webmail;   -- the import of a .vcf adds contacts through DavRepo::put, the DAV service's own write; no DELETE: the webmail removes nothing
     GRANT UPDATE (revision, updated_at) ON dav_collections TO rusty_webmail;   -- the change count of the address book (the sync token) that every write bumps
-    GRANT SELECT, DELETE ON dav_tombstones TO rusty_webmail;   -- a contact written again drops the tombstone of its name (DavRepo::put)
+    GRANT SELECT, DELETE ON dav_tombstones TO rusty_webmail;
+    GRANT INSERT ON dav_collections TO rusty_webmail;   -- a person who has no calendar or address book yet gets the two defaults (DavRepo::ensure_defaults) when they first import contacts or add an event in the webmail; no UPDATE of a collection beyond the two columns above, no DELETE   -- a contact written again drops the tombstone of its name (DavRepo::put)
   END IF;
 
   -- rusty_dav: calendars and contacts (docs/design-caldav-carddav.md). It checks a password like the mail protocols (the accounts with their hashes, the app passwords, the second factor), keeps the
