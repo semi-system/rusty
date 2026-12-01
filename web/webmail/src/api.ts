@@ -194,7 +194,7 @@ type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 /** The API over `fetch`. A state-changing call carries the token of the session and says it is JSON; any failure is an `ApiError` with the fixed code of the server. */
 export function createApi(doFetch: Fetch = (i, init) => fetch(i, init)): Api {
   let csrf = '';
-  async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  async function call<T>(method: string, path: string, body?: unknown, retry = true): Promise<T> {
     const headers: Record<string, string> = {};
     const init: RequestInit = { method, headers, credentials: 'same-origin' };
     if (method !== 'GET') {
@@ -218,7 +218,17 @@ export function createApi(doFetch: Fetch = (i, init) => fetch(i, init)): Api {
     }
     if (!res.ok) {
       const code = typeof data === 'object' && data !== null && 'error' in data ? String((data as { error: unknown }).error) : 'unknown';
-      throw new ApiError(res.status, code, typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : {});
+      const refused = new ApiError(res.status, code, typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : {});
+      // A write refused as `forbidden` was not carried out. When the page's token is not the session's (the person signed in again in another tab, which made a new session), ask for the current token once and send the write again.
+      if (retry && res.status === 403 && code === 'forbidden' && method !== 'GET' && path !== '/api/v1/session') {
+        try {
+          remember(await call<Me>('GET', '/api/v1/me', undefined, false));
+        } catch {
+          throw refused;
+        }
+        return call<T>(method, path, body, false);
+      }
+      throw refused;
     }
     return data as T;
   }
