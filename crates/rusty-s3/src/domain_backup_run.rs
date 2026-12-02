@@ -334,15 +334,28 @@ fn is_stamp(s: &str) -> bool {
     s.len() == 16 && s.as_bytes()[8] == b'T' && s.as_bytes()[15] == b'Z' && s.bytes().enumerate().all(|(i, b)| i == 8 || i == 15 || b.is_ascii_digit())
 }
 
+/// Where the client of a domain's backup S3 comes from: the opener of the service (settings re-checked, keys unsealed, addresses policed). A seam for the tests of the run, which put a local server behind it.
+#[async_trait]
+pub trait BackupClients: Send + Sync {
+    async fn client(&self, b: &DomainBackup) -> Result<S3Client>;
+}
+
+#[async_trait]
+impl BackupClients for S3StoreOpener {
+    async fn client(&self, b: &DomainBackup) -> Result<S3Client> {
+        self.domain_backup_client(b).await
+    }
+}
+
 pub struct DomainBackupService {
     repo: Arc<dyn DomainBackupRepo>,
-    opener: Arc<S3StoreOpener>,
+    clients: Arc<dyn BackupClients>,
     poll: Duration,
 }
 
 impl DomainBackupService {
-    pub fn new(repo: Arc<dyn DomainBackupRepo>, opener: Arc<S3StoreOpener>) -> DomainBackupService {
-        DomainBackupService { repo, opener, poll: Duration::from_secs(30) }
+    pub fn new(repo: Arc<dyn DomainBackupRepo>, clients: Arc<dyn BackupClients>) -> DomainBackupService {
+        DomainBackupService { repo, clients, poll: Duration::from_secs(30) }
     }
 
     pub fn with_poll(mut self, poll: Duration) -> DomainBackupService {
@@ -376,7 +389,7 @@ impl DomainBackupService {
             Ok(Some(b)) => b,
             _ => return fail("failed"),
         };
-        let client = match self.opener.domain_backup_client(&b).await {
+        let client = match self.clients.client(&b).await {
             Ok(c) => c,
             Err(_) => return fail("failed"),
         };

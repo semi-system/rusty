@@ -24,7 +24,7 @@ mod time;
 mod xml;
 
 pub use check_job::{enqueue_storage_check, Prober, S3Prober, StorageCheckWorker, STORAGE_CHECK_JOB_KIND};
-pub use domain_backup_run::DomainBackupService;
+pub use domain_backup_run::{BackupClients, DomainBackupService};
 pub use domain_backup::{BackupProber, DomainBackupCheckWorker, S3BackupProber};
 pub use client::{Credentials, ListPage, ObjectMeta, S3Client, S3Config};
 pub use error::S3Fail;
