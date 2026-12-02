@@ -10,7 +10,7 @@ use crate::repo::hosts::{sql, HostRow, HostsRepo};
 use crate::repo::render_pg as r;
 
 fn row(x: &sqlx::postgres::PgRow) -> std::result::Result<HostRow, sqlx::Error> {
-    Ok(HostRow { host: x.try_get(0)?, domain: DomainId(x.try_get(1)?), kind: x.try_get(2)?, state: x.try_get(3)?, created_at: x.try_get(4)?, updated_at: x.try_get(5)?, cert_source: x.try_get(6)?, cert_not_after: x.try_get(7)? })
+    Ok(HostRow { host: x.try_get(0)?, domain: DomainId(x.try_get(1)?), kind: x.try_get(2)?, state: x.try_get(3)?, created_at: x.try_get(4)?, updated_at: x.try_get(5)?, cert_source: x.try_get(6)?, cert_not_after: x.try_get(7)?, acme_failures: x.try_get(8)?, acme_last_attempt: x.try_get(9)? })
 }
 
 #[async_trait]
@@ -38,6 +38,11 @@ impl HostsRepo for PgRepo {
     async fn all(&self) -> Result<Vec<HostRow>> {
         let rows = sqlx::query(r(sql::ALL)).fetch_all(self.store.pool()).await.map_err(map_db_error)?;
         rows.iter().map(row).collect::<std::result::Result<Vec<_>, _>>().map_err(map_db_error)
+    }
+
+    async fn record_acme(&self, host: &str, failures: i32, last_attempt: Option<i64>) -> Result<bool> {
+        let done = sqlx::query(r(sql::RECORD_ACME)).bind(host).bind(failures).bind(last_attempt).execute(self.store.pool()).await.map_err(map_db_error)?;
+        Ok(done.rows_affected() > 0)
     }
 
     async fn set_certificate(&self, host: &str, source: &str, not_after: Option<i64>, now: Option<i64>) -> Result<bool> {
