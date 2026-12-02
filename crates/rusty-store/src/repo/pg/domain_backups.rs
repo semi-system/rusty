@@ -6,7 +6,7 @@ use sqlx::Row;
 
 use super::PgRepo;
 use crate::map_db_error;
-use crate::repo::domain_backups::{sql, BackupRunRow, BackupSettings, DomainBackup, DomainBackupRepo, BACKUP_RUNS_KEPT};
+use crate::repo::domain_backups::{sql, RunResult, BACKUP_LEASE_SECS, BACKUP_RETRY_SECS, BackupRunRow, BackupSettings, DomainBackup, DomainBackupRepo, BACKUP_RUNS_KEPT};
 use crate::repo::{render_pg as r, render_text};
 
 fn row(x: &sqlx::postgres::PgRow) -> std::result::Result<DomainBackup, sqlx::Error> {
@@ -88,6 +88,35 @@ impl DomainBackupRepo for PgRepo {
         let q = if enabled { sql::ENABLE } else { sql::DISABLE };
         let done = sqlx::query(r(q)).bind(domain.0).bind(now).execute(self.store.pool()).await.map_err(map_db_error)?;
         Ok(done.rows_affected() > 0)
+    }
+
+    async fn request_run(&self, domain: DomainId, now: Option<i64>) -> Result<bool> {
+        let done = sqlx::query(r(sql::REQUEST_RUN)).bind(domain.0).bind(now).execute(self.store.pool()).await.map_err(map_db_error)?;
+        Ok(done.rows_affected() > 0)
+    }
+
+    async fn due(&self, now: i64, limit: i64) -> Result<Vec<DomainId>> {
+        let rows = sqlx::query(r(sql::DUE)).bind(now).bind(limit).bind(BACKUP_LEASE_SECS).fetch_all(self.store.pool()).await.map_err(map_db_error)?;
+        rows.iter().map(|x| x.try_get::<i64, _>(0).map(DomainId)).collect::<std::result::Result<Vec<_>, sqlx::Error>>().map_err(map_db_error)
+    }
+
+    async fn claim_run(&self, domain: DomainId, now: i64) -> Result<Option<i64>> {
+        sqlx::query(r(sql::LOST_RUNS)).bind(domain.0).bind(now).bind(BACKUP_LEASE_SECS).execute(self.store.pool()).await.map_err(map_db_error)?;
+        let x = sqlx::query(r(sql::CLAIM)).bind(domain.0).bind(now).bind(BACKUP_LEASE_SECS).fetch_optional(self.store.pool()).await.map_err(map_db_error)?;
+        x.map(|x| x.try_get::<i64, _>(0)).transpose().map_err(map_db_error)
+    }
+
+    async fn renew_run(&self, domain: DomainId, now: i64) -> Result<()> {
+        sqlx::query(r(sql::RENEW)).bind(domain.0).bind(now).execute(self.store.pool()).await.map_err(map_db_error)?;
+        Ok(())
+    }
+
+    async fn finish_run(&self, domain: DomainId, run: i64, result: &RunResult, now: i64) -> Result<()> {
+        let state = if result.ok { "ok" } else { "failed" };
+        sqlx::query(r(sql::FINISH_RUN)).bind(domain.0).bind(run).bind(state).bind(&result.word).bind(result.accounts).bind(result.messages).bind(result.bytes).bind(now).execute(self.store.pool()).await.map_err(map_db_error)?;
+        sqlx::query(r(sql::FINISH_SCHEDULE)).bind(domain.0).bind(state).bind(&result.word).bind(now).bind(BACKUP_RETRY_SECS).execute(self.store.pool()).await.map_err(map_db_error)?;
+        sqlx::query(r(sql::TRIM_RUNS)).bind(domain.0).bind(BACKUP_RUNS_KEPT).execute(self.store.pool()).await.map_err(map_db_error)?;
+        Ok(())
     }
 
     async fn runs(&self, domain: DomainId) -> Result<Vec<BackupRunRow>> {

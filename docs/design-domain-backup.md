@@ -1,6 +1,6 @@
 # Backup of a domain to the domain's own S3
 
-Status: **design, decided by the owner** (2026-12-02), nothing built yet. The backup of the platform's own database that `rusty-swarm backup` makes (`docs/backup.md`, with its optional copy on an S3) is the operator's and is another thing.
+Status: **design, decided by the owner** (2026-12-02), in progress. The backup S3 is **a separate S3 address that the domain administrator enters** (its own endpoint, bucket and keys), not the S3 that holds the domain's mailboxes (`blob_stores`): the two are independent, and may be different providers. The backup of the platform's own database that `rusty-swarm backup` makes (`docs/backup.md`, with its optional copy on an S3) is the operator's and is another thing.
 
 ## 1. The decision
 

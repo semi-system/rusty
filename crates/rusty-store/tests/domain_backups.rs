@@ -122,3 +122,57 @@ async fn the_admin_may_write_the_settings_and_a_service_may_not() {
         assert!(s.repos().domain_backups.put_settings(d, &settings(), None).await.is_err(), "{role} cannot write the settings");
     }
 }
+
+#[tokio::test]
+async fn a_run_is_due_at_its_time_holds_a_lease_and_ends_with_the_next_time_set() {
+    let Some(url) = pg_admin_url() else { return };
+    let db = PgTestDb::create_with_roles(&url).await;
+    let store = Store::open(StoreConfig::postgres(db.role_url("rusty_app"))).await.unwrap();
+    let dom = store.repos().directory.create_domain("one.test").await.unwrap();
+    let repo = store.repos().domain_backups.clone();
+    repo.put_settings(dom, &settings(), Some(0)).await.unwrap();
+    assert!(repo.due(10_000_000, 10).await.unwrap().is_empty(), "off: never due");
+    repo.record_check(dom, "ok", Some(0)).await.unwrap();
+    repo.set_enabled(dom, true, Some(0)).await.unwrap(); // first run: day 0 at 03:00 = 10_800
+    assert!(repo.due(10_799, 10).await.unwrap().is_empty());
+    assert_eq!(repo.claim_run(dom, 10_799).await.unwrap(), None, "not yet");
+    assert_eq!(repo.due(10_800, 10).await.unwrap(), vec![dom]);
+
+    let run = repo.claim_run(dom, 10_800).await.unwrap().expect("claimed");
+    assert!(repo.due(10_900, 10).await.unwrap().is_empty(), "a lease is held");
+    assert_eq!(repo.claim_run(dom, 10_900).await.unwrap(), None, "and nobody else gets it");
+    repo.renew_run(dom, 11_500).await.unwrap();
+    assert_eq!(repo.claim_run(dom, 11_500 + 899).await.unwrap(), None, "renewed: still held");
+
+    let good = rusty_store::RunResult { ok: true, word: String::new(), accounts: 2, messages: 30, bytes: 4096 };
+    repo.finish_run(dom, run, &good, 12_000).await.unwrap();
+    let b = repo.get(dom).await.unwrap().unwrap();
+    // The next run: the start hour (03:00) of the day of the end, plus the interval (a week).
+    assert_eq!((b.last_state.as_str(), b.running_since, b.next_run_at), ("ok", None, Some(3 * 3600 + 168 * 3600)));
+    let runs = repo.runs(dom).await.unwrap();
+    assert_eq!((runs[0].state.as_str(), runs[0].accounts, runs[0].messages, runs[0].bytes, runs[0].finished_at), ("ok", 2, 30, 4096, Some(12_000)));
+
+    // Asked for now: due at once; a lease that was not renewed is lost, its run is marked failed and a new one starts.
+    assert!(repo.request_run(dom, Some(13_000)).await.unwrap());
+    assert_eq!(repo.due(13_000, 10).await.unwrap(), vec![dom]);
+    let lost = repo.claim_run(dom, 13_000).await.unwrap().unwrap();
+    assert_eq!(repo.get(dom).await.unwrap().unwrap().run_requested_at, None, "the request is taken");
+    repo.request_run(dom, Some(13_001)).await.unwrap();
+    let again = repo.claim_run(dom, 13_000 + 901).await.unwrap().expect("the lease was lost");
+    assert_ne!(lost, again);
+    let runs = repo.runs(dom).await.unwrap();
+    assert_eq!((runs[1].id, runs[1].state.as_str(), runs[1].word.as_str()), (lost, "failed", "interrupted"));
+
+    // A failed run is tried again after six hours, and the history keeps the newest twenty.
+    let bad = rusty_store::RunResult { ok: false, word: "refused".into(), accounts: 0, messages: 0, bytes: 0 };
+    repo.finish_run(dom, again, &bad, 20_000).await.unwrap();
+    let b = repo.get(dom).await.unwrap().unwrap();
+    assert_eq!((b.last_state.as_str(), b.last_word.as_str(), b.next_run_at), ("failed", "refused", Some(20_000 + 6 * 3600)));
+    for i in 0..25 {
+        let r = repo.claim_run(dom, 1_000_000 + i * 100_000).await.unwrap();
+        if let Some(r) = r {
+            repo.finish_run(dom, r, &good, 1_000_001 + i * 100_000).await.unwrap();
+        }
+    }
+    assert!(repo.runs(dom).await.unwrap().len() <= 20);
+}

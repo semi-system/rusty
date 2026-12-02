@@ -590,7 +590,7 @@ export const en = {
   'relay.check.unreachable': 'The relay could not be reached.',
 
   'backup.title': 'Backup of {domain}',
-  'backup.lede': 'A copy of everything in this domain, kept in an S3 bucket that you own.',
+  'backup.lede': 'A copy of everything in this domain, kept in an S3 bucket that you name here. It is separate from the storage that holds the mail.',
   'backup.intro': 'It is off until you turn it on. Each backup is a whole copy: the mail of every account (one mbox file each), the calendars and address books (.ics and .vcf), and the accounts and settings of the domain (JSON). Mail takes a lot of room, so choose how often it runs and how many copies the bucket keeps. Passwords are not in a backup. The platform does not encrypt it: the bucket is yours, and so is its protection.',
   'backup.state': 'State',
   'backup.on': 'On',

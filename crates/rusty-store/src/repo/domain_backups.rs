@@ -10,6 +10,10 @@ pub const BACKUP_ACCESS_KEY_PURPOSE: &str = "backup-access-key";
 pub const BACKUP_SECRET_KEY_PURPOSE: &str = "backup-secret-key";
 /// The intervals that may be chosen, in hours.
 pub const BACKUP_INTERVALS: [i32; 5] = [24, 72, 168, 336, 720];
+/// A run that is not renewed for this long is taken to have stopped.
+pub const BACKUP_LEASE_SECS: i64 = 900;
+/// After a failed run the next try is this long after.
+pub const BACKUP_RETRY_SECS: i64 = 6 * 3600;
 /// How many runs of a domain the history shows.
 pub const BACKUP_RUNS_KEPT: i64 = 20;
 
@@ -50,6 +54,17 @@ pub struct BackupSettings {
     pub keep: i32,
 }
 
+/// How a run ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunResult {
+    pub ok: bool,
+    /// The fixed word of a failure (empty for a good run).
+    pub word: String,
+    pub accounts: i32,
+    pub messages: i64,
+    pub bytes: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupRunRow {
     pub id: i64,
@@ -79,6 +94,16 @@ pub trait DomainBackupRepo: Send + Sync {
     async fn record_check(&self, domain: DomainId, status: &str, now: Option<i64>) -> Result<bool>;
     /// Turn it on (`Error::Invalid` unless the last check passed; the first run is at the next `start_hour` after `now`) or off. Whether there is a row.
     async fn set_enabled(&self, domain: DomainId, enabled: bool, now: Option<i64>) -> Result<bool>;
+    /// Ask for a run now (the domain must have the backup on). Whether it was recorded.
+    async fn request_run(&self, domain: DomainId, now: Option<i64>) -> Result<bool>;
+    /// The domains whose backup is due at `now` (on, and its time has come or a run was asked for) and that no run holds a lease on, at most `limit`.
+    async fn due(&self, now: i64, limit: i64) -> Result<Vec<DomainId>>;
+    /// Take the lease on the backup of a domain and start a run row: `None` when it is not due, off, or another run holds the lease (one that has not been renewed for `BACKUP_LEASE_SECS` is lost: its row is marked failed and the lease is taken).
+    async fn claim_run(&self, domain: DomainId, now: i64) -> Result<Option<i64>>;
+    /// Renew the lease of a run that goes on.
+    async fn renew_run(&self, domain: DomainId, now: i64) -> Result<()>;
+    /// End a run: the row, the state of the schedule (`next_run_at` is the next start hour after the interval for a good run, six hours on for a failed one), the lease released, the history cut to `BACKUP_RUNS_KEPT`.
+    async fn finish_run(&self, domain: DomainId, run: i64, result: &RunResult, now: i64) -> Result<()>;
     /// The newest runs first, at most `BACKUP_RUNS_KEPT`.
     async fn runs(&self, domain: DomainId) -> Result<Vec<BackupRunRow>>;
 }
@@ -109,6 +134,15 @@ pub(crate) mod sql {
         updated_at = COALESCE($2, {NOW}) WHERE domain_id = $1";
     pub const REQUEST_CHECK: &str = "UPDATE domain_backups SET check_requested_at = COALESCE($2, {NOW}), updated_at = COALESCE($2, {NOW}) WHERE domain_id = $1";
     pub const CHECKS_PENDING: &str = "SELECT domain_id FROM domain_backups WHERE check_requested_at IS NOT NULL ORDER BY check_requested_at, domain_id LIMIT $1";
+    pub const REQUEST_RUN: &str = "UPDATE domain_backups SET run_requested_at = COALESCE($2, {NOW}), updated_at = COALESCE($2, {NOW}) WHERE domain_id = $1 AND enabled";
+    pub const DUE: &str = "SELECT domain_id FROM domain_backups WHERE enabled AND (next_run_at <= CAST($1 AS BIGINT) OR run_requested_at IS NOT NULL) AND (running_since IS NULL OR running_since < CAST($1 AS BIGINT) - CAST($3 AS BIGINT)) ORDER BY COALESCE(next_run_at, run_requested_at), domain_id LIMIT $2";
+    /// A lost run (no renewal for the lease) is marked failed, then the lease is taken and the run row made, in one statement each; the second is atomic, so two services never both get it.
+    pub const LOST_RUNS: &str = "UPDATE domain_backup_runs SET state = 'failed', word = 'interrupted', finished_at = $2 WHERE domain_id = $1 AND state = 'running' AND EXISTS (SELECT 1 FROM domain_backups WHERE domain_id = $1 AND running_since < CAST($2 AS BIGINT) - CAST($3 AS BIGINT))";
+    pub const CLAIM: &str = "WITH c AS (UPDATE domain_backups SET running_since = $2, run_requested_at = NULL, updated_at = $2 \n        WHERE domain_id = $1 AND enabled AND (next_run_at <= CAST($2 AS BIGINT) OR run_requested_at IS NOT NULL) AND (running_since IS NULL OR running_since < CAST($2 AS BIGINT) - CAST($3 AS BIGINT)) RETURNING domain_id) \n        INSERT INTO domain_backup_runs (domain_id, started_at) SELECT domain_id, $2 FROM c RETURNING id";
+    pub const RENEW: &str = "UPDATE domain_backups SET running_since = $2 WHERE domain_id = $1 AND running_since IS NOT NULL";
+    pub const FINISH_RUN: &str = "UPDATE domain_backup_runs SET state = $3, word = $4, accounts = $5, messages = $6, bytes = $7, finished_at = $8 WHERE id = $2 AND domain_id = $1";
+    pub const FINISH_SCHEDULE: &str = "UPDATE domain_backups SET running_since = NULL, last_state = $2, last_word = $3, \n        next_run_at = CASE WHEN $2 = 'ok' THEN CAST(floor(CAST($4 AS BIGINT) / 86400.0) AS BIGINT) * 86400 + start_hour * 3600 + interval_hours * 3600 ELSE CAST($4 AS BIGINT) + CAST($5 AS BIGINT) END, updated_at = CAST($4 AS BIGINT) WHERE domain_id = $1";
+    pub const TRIM_RUNS: &str = "DELETE FROM domain_backup_runs WHERE domain_id = $1 AND id NOT IN (SELECT id FROM domain_backup_runs WHERE domain_id = $1 ORDER BY id DESC LIMIT $2)";
     pub const DISABLE: &str = "UPDATE domain_backups SET enabled = false, next_run_at = NULL, updated_at = COALESCE($2, {NOW}) WHERE domain_id = $1";
     pub const RUNS: &str = "SELECT id, started_at, finished_at, state, word, accounts, messages, bytes FROM domain_backup_runs WHERE domain_id = $1 ORDER BY id DESC LIMIT $2";
 }

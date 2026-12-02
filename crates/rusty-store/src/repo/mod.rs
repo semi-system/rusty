@@ -70,7 +70,7 @@ pub use app_passwords::{AppPassword, AppPasswordRepo, MAX_APP_PASSWORDS};
 pub use sieve::{ScriptInfo, SieveRepo, MAX_SCRIPTS, MAX_SCRIPT_BYTES};
 pub use dav::{Changes, Collection as DavCollection, DavRepo, DeleteResult, NewObject as NewDavObject, Object as DavObject, Precondition, PutResult, MAX_COLLECTIONS_PER_ACCOUNT, MAX_OBJECTS_PER_ACCOUNT, MAX_OBJECTS_PER_COLLECTION, MAX_OBJECT_BYTES};
 pub use dns_zone::{DnsZoneRepo, ExtraRecord, HostedDomain, MAX_EXTRA_RECORDS};
-pub use domain_backups::{BackupRunRow, BackupSettings, DomainBackup, DomainBackupRepo, BACKUP_ACCESS_KEY_PURPOSE, BACKUP_INTERVALS, BACKUP_RUNS_KEPT, BACKUP_SECRET_KEY_PURPOSE, BACKUP_SECRET_OWNER};
+pub use domain_backups::{RunResult, BACKUP_LEASE_SECS, BACKUP_RETRY_SECS, BackupRunRow, BackupSettings, DomainBackup, DomainBackupRepo, BACKUP_ACCESS_KEY_PURPOSE, BACKUP_INTERVALS, BACKUP_RUNS_KEPT, BACKUP_SECRET_KEY_PURPOSE, BACKUP_SECRET_OWNER};
 pub use hosts::{HostRow, HostsRepo, KINDS as HOST_KINDS, STATES as HOST_STATES};
 pub use totp::{TotpRepo, TotpRow, RECOVERY_CODES};
 pub use webmail_settings::{WebmailSettingsRepo, MAX_SIGNATURE};
