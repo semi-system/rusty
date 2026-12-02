@@ -122,6 +122,16 @@ export interface ImportResult {
 }
 
 /** An event the person adds: UTC seconds (a whole-day event: UTC midnights of its first day and the day after its last). */
+/** A change to one event: only the fields given change (a time is `start` and `end` together, in UTC seconds; an empty `location` removes the place). */
+export interface EditEvent {
+  uid: string;
+  summary?: string;
+  location?: string;
+  start?: number;
+  end?: number;
+  all_day?: boolean;
+}
+
 export interface NewEvent {
   summary: string;
   location: string;
@@ -141,6 +151,8 @@ export interface AgendaItem {
   utc: boolean;
   tzid: string | null;
   unexpanded: boolean;
+  /** Part of a series: shown, and changed or removed in the program that made it. */
+  recurring: boolean;
   calendar: string;
 }
 
@@ -187,6 +199,10 @@ export interface Api {
   importContacts(vcf: string): Promise<ImportResult>;
   /** Adds one event to the default calendar. */
   createEvent(e: NewEvent): Promise<void>;
+  /** Changes one event of the person; the rest of it stays as the program that made it wrote it. */
+  changeEvent(e: EditEvent): Promise<void>;
+  /** Removes one event (a series whole) by the person's own delete. */
+  removeEvent(uid: string): Promise<void>;
 }
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -287,6 +303,12 @@ export function createApi(doFetch: Fetch = (i, init) => fetch(i, init)): Api {
     importContacts: (vcf) => call<ImportResult>('POST', '/api/v1/contacts/import', { vcf }),
     createEvent: async (e) => {
       await call('POST', '/api/v1/events', e);
+    },
+    changeEvent: async (e) => {
+      await call('PUT', '/api/v1/events', e);
+    },
+    removeEvent: async (uid) => {
+      await call('DELETE', `/api/v1/events?uid=${encodeURIComponent(uid)}`);
     },
     saveSettings: (signature) => call('PUT', '/api/v1/settings', { signature }),
   };

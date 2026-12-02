@@ -40,7 +40,7 @@ fn hex(b: u8) -> Option<u8> {
 }
 
 /// A query-string value: `+` is a space, `%XX` a byte; text that is not UTF-8 or holds a control character is not understood.
-fn decode(raw: &str) -> Option<String> {
+pub(crate) fn decode(raw: &str) -> Option<String> {
     let b = raw.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

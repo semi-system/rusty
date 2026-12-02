@@ -7,6 +7,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing))]
 
 pub mod content;
+pub mod edit;
 pub mod fuzz_checks;
 pub mod paths;
 pub mod recur;
