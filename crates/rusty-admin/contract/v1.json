@@ -94,7 +94,7 @@
     "DomainHosts": { "mail": "DomainHost|null", "admin": "DomainHost|null" },
     "DomainBackupSettings": { "endpoint": "string", "region": "string", "bucket": "string", "prefix": "string", "path_style": "boolean", "interval_hours": "integer", "start_hour": "integer", "keep": "integer" },
     "DomainBackupRun": { "started_at": "integer", "finished_at": "integer|null", "state": "string", "word": "string", "accounts": "integer", "messages": "integer", "bytes": "integer" },
-    "DomainBackup": { "configured": "boolean", "enabled": "boolean", "settings": "DomainBackupSettings|null", "access_key_set": "boolean", "secret_key_set": "boolean", "check_status": "string", "checked_at": "integer|null", "next_run_at": "integer|null", "last_state": "string", "last_word": "string", "runs": "DomainBackupRun[]" }
+    "DomainBackup": { "configured": "boolean", "platform_enabled": "boolean", "enabled": "boolean", "settings": "DomainBackupSettings|null", "access_key_set": "boolean", "secret_key_set": "boolean", "check_status": "string", "checked_at": "integer|null", "next_run_at": "integer|null", "last_state": "string", "last_word": "string", "runs": "DomainBackupRun[]" }
   },
   "endpoints": [
     { "method": "GET", "path": "/mail/config-v1.1.xml", "auth": "none", "request": { "emailaddress": "string (query, optional)" }, "response": null, "status": 200, "note": "Mozilla autoconfig XML for mail clients (the platform's IMAP and submission servers), whatever the domain; served on port 80 for hosts autoconfig.*; 404 when no mail host is configured" },

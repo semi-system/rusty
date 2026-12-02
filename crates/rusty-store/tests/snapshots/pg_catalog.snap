@@ -990,7 +990,7 @@ CONSTRAINT plans.plans_name_valid CHECK (length(name) > 0)
 CONSTRAINT plans.plans_pkey PRIMARY KEY (id)
 CONSTRAINT platform_settings.platform_settings_enabled_not_null NOT NULL enabled
 CONSTRAINT platform_settings.platform_settings_key_not_null NOT NULL key
-CONSTRAINT platform_settings.platform_settings_key_valid CHECK (key = 'protocol_pop3'::text)
+CONSTRAINT platform_settings.platform_settings_key_valid CHECK (key = ANY (ARRAY['protocol_pop3'::text, 'protocol_domain_backup'::text]))
 CONSTRAINT platform_settings.platform_settings_pkey PRIMARY KEY (key)
 CONSTRAINT platform_settings.platform_settings_updated_at_not_null NOT NULL updated_at
 CONSTRAINT platform_settings.platform_settings_updated_valid CHECK (updated_at >= 0)

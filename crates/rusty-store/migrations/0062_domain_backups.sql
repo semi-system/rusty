@@ -43,3 +43,7 @@ CREATE TABLE domain_backup_runs (
 CREATE INDEX domain_backup_runs_by_domain ON domain_backup_runs (domain_id, id DESC);
 -- Additive: a binary of the previous schema never reads the tables.
 INSERT INTO schema_compat (version, min_binary) VALUES (62, 61);
+
+-- The platform's switch of the feature (docs/design-domain-backup.md, section 6): on by default like the protocols, kept in the same table.
+ALTER TABLE platform_settings DROP CONSTRAINT platform_settings_key_valid;
+ALTER TABLE platform_settings ADD CONSTRAINT platform_settings_key_valid CHECK (key IN ('protocol_pop3', 'protocol_domain_backup'));

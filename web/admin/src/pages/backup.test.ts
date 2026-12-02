@@ -16,6 +16,7 @@ afterEach(cleanup);
 const settings = { endpoint: 'https://s3.example-cloud.com', region: 'eu-west-3', bucket: 'one-backup', prefix: 'rusty', path_style: true, interval_hours: 168, start_hour: 3, keep: 2 };
 const state = (over: Record<string, unknown> = {}) => ({
   configured: true,
+  platform_enabled: true,
   enabled: false,
   settings,
   access_key_set: true,

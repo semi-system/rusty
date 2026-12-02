@@ -572,6 +572,7 @@ export interface DomainBackupRun {
 
 export interface DomainBackup {
   configured: boolean;
+  platform_enabled: boolean;
   enabled: boolean;
   settings: DomainBackupSettings | null;
   access_key_set: boolean;

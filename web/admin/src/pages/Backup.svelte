@@ -114,6 +114,7 @@
       <p>{t('backup.lede')}</p>
     </div>
     <p class="muted">{t('backup.intro')}</p>
+    {#if backup !== null && !backup.platform_enabled}<p class="alert warn" role="status">{t('backup.platformOff')}</p>{/if}
     {#if notice !== null}<p class="alert ok" role="status">{notice}</p>{/if}
     {#if error !== null}<ErrorNote {error} />{/if}
 

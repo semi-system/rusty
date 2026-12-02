@@ -23,6 +23,10 @@ async fn a_domain_administrator_sets_the_backup_of_their_domain_and_it_is_off_un
     assert_eq!(none.status, 200, "{}", none.body);
     conforms(&none.json(), "DomainBackup");
     assert_eq!((none.json()["configured"].as_bool(), none.json()["enabled"].as_bool()), (Some(false), Some(false)));
+    assert_eq!(none.json()["platform_enabled"], true, "on unless the platform turned it off");
+    r.store.repos().settings.set_protocol("domain_backup", false, None).await.unwrap();
+    assert_eq!(boss.get("/api/v1/domains/one.test/backup").await.json()["platform_enabled"], false);
+    r.store.repos().settings.set_protocol("domain_backup", true, None).await.unwrap();
 
     let put = boss.mutate("PUT", "/api/v1/domains/one.test/backup", Some(body())).await;
     assert_eq!(put.status, 200, "{}", put.body);

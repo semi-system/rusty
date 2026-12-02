@@ -18,10 +18,10 @@ describe('protocols', () => {
     let enabled = true;
     const s = fakeServer(
       signedIn(PLATFORM, {
-        'GET /api/v1/protocols': () => ok({ protocols: [{ name: 'pop3', enabled }] }),
+        'GET /api/v1/protocols': () => ok({ protocols: [{ name: 'pop3', enabled }, { name: 'domain_backup', enabled: true }] }),
         'PUT /api/v1/protocols': () => {
           enabled = false;
-          return ok({ protocols: [{ name: 'pop3', enabled }] });
+          return ok({ protocols: [{ name: 'pop3', enabled }, { name: 'domain_backup', enabled: true }] });
         },
       }),
     );

@@ -356,6 +356,9 @@ impl DomainBackupService {
 
     /// Run the backups that are due, one after the other; how many ran.
     pub async fn run_due(&self, ctx: &Context) -> Result<usize> {
+        if !ctx.protocols.enabled("domain_backup").await {
+            return Ok(0);
+        }
         let mut ran = 0;
         for domain in self.repo.due(Self::now(), 20).await? {
             let started = Self::now();

@@ -48,6 +48,8 @@ struct SettingsJson {
 #[derive(Serialize)]
 struct BackupJson {
     configured: bool,
+    /// The platform lets domains run backups (off: none runs, and the settings stay).
+    platform_enabled: bool,
     enabled: bool,
     settings: Option<SettingsJson>,
     access_key_set: bool,
@@ -74,10 +76,13 @@ async fn state_of(s: &Services, domain: rusty_core::DomainId) -> Result<BackupJs
         .into_iter()
         .map(|r| RunJson { started_at: r.started_at, finished_at: r.finished_at, state: r.state, word: r.word, accounts: r.accounts, messages: r.messages, bytes: r.bytes })
         .collect();
+    // The platform's own switch (the Protocols page): on unless it was turned off.
+    let platform_enabled = s.settings.protocols().await.map_err(|e| fail(&e))?.iter().find(|(k, _)| k == "domain_backup").is_none_or(|(_, on)| *on);
     let (access_key_set, secret_key_set) = (has(BACKUP_ACCESS_KEY_PURPOSE), has(BACKUP_SECRET_KEY_PURPOSE));
     Ok(match row {
         None => BackupJson {
             configured: false,
+            platform_enabled,
             enabled: false,
             settings: None,
             access_key_set,
@@ -91,6 +96,7 @@ async fn state_of(s: &Services, domain: rusty_core::DomainId) -> Result<BackupJs
         },
         Some(b) => BackupJson {
             configured: true,
+            platform_enabled,
             enabled: b.enabled,
             settings: Some(SettingsJson { endpoint: b.endpoint, region: b.region, bucket: b.bucket, prefix: b.prefix, path_style: b.path_style, interval_hours: b.interval_hours, start_hour: b.start_hour, keep: b.keep }),
             access_key_set,
