@@ -310,7 +310,9 @@ async fn build(
         services.push(Box::new(rusty_svc::MigrationService::new()));
         // The test of the connection of a domain's backup S3 (docs/design-domain-backup.md): it needs the unsealing key, so only where the S3 opener exists.
         if let Some(s3) = s3_opener.clone() {
+            let s3_opener_for_backup = s3.clone();
             services.push(Box::new(rusty_s3::DomainBackupCheckWorker::new(store.repos().domain_backups.clone(), Arc::new(rusty_s3::S3BackupProber::new(s3)))));
+            services.push(Box::new(rusty_s3::DomainBackupService::new(store.repos().domain_backups.clone(), s3_opener_for_backup)));
         }
     }
     let outbound_dns = if runs(Role::Outbound) { dns } else { None };
