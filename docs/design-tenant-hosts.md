@@ -81,7 +81,7 @@ The risks to know: the fallback certificate is not a trust anchor (a person who 
 ## 9. Steps (each a pull request with tests; the installation keeps working after each one)
 
 1. **Model and entry**: migration 0060, `DomainHostsRepo` and the grants and matrix test, the admin API and the form, `rustyctl domain add --mail-host/--admin-host`, the DNS records of section 4 and their check. The environment variables still work (the platform domain's row is made from them on upgrade).
-2. **The certificate store and the resolver**: the sealed certificates in the object store; the SNI resolver in the services (`rusty-svc`), with the fallback; the services read the host list.
+2. **The certificate store and the resolver**: the sealed certificates in the object store; the SNI resolver in the services (`rusty-svc`), with the fallback; the services read the host list. *2a built: `SniCertResolver` and the `CertSource` seam (`rusty-svc/src/sni.rs`), tested with a real handshake; 2b: the sealed object-store source and the refresh in every service.*
 3. **The `acme` service**: DNS gate, HTTP-01, renewal, states; the edge routes `/.well-known/acme-challenge/` to it.
 4. **The edge**: the `crt-list`, the host lists, the seamless reload, `certs sync`; the edge's own ACME removed; the same for Prost.
 5. **The names in the answers**: the origins of the webmail and the admin web, the greeting and EHLO names, the auto-setup per domain; the admin web's scoping on a domain's admin host.
