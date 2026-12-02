@@ -207,6 +207,8 @@ COLUMN domain_hosts.kind text nullable=NO identity=NO/ collation=C default=
 COLUMN domain_hosts.state text nullable=NO identity=NO/ collation=C default='pending'::text
 COLUMN domain_hosts.created_at bigint nullable=NO identity=NO/ collation= default=
 COLUMN domain_hosts.updated_at bigint nullable=NO identity=NO/ collation= default=
+COLUMN domain_hosts.cert_source text nullable=NO identity=NO/ collation=C default='none'::text
+COLUMN domain_hosts.cert_not_after bigint nullable=YES identity=NO/ collation= default=
 COLUMN domain_relays.domain_id bigint nullable=NO identity=NO/ collation= default=
 COLUMN domain_relays.host text nullable=NO identity=NO/ collation=C default=
 COLUMN domain_relays.port integer nullable=NO identity=NO/ collation= default=
@@ -733,6 +735,8 @@ CONSTRAINT domain_dns_state.domain_dns_state_seen_valid CHECK (last_seen_value I
 CONSTRAINT domain_dns_state.domain_dns_state_status_since_not_null NOT NULL status_since
 CONSTRAINT domain_dns_state.domain_dns_state_status_valid CHECK (last_status = ANY (ARRAY['ok'::text, 'missing'::text, 'mismatch'::text, 'warning'::text, 'pending'::text]))
 CONSTRAINT domain_dns_state.domain_dns_state_type_valid CHECK (record_type = ANY (ARRAY['MX'::text, 'A'::text, 'AAAA'::text, 'TXT'::text, 'SRV'::text, 'PTR'::text, 'CNAME'::text]))
+CONSTRAINT domain_hosts.domain_hosts_cert_source_not_null NOT NULL cert_source
+CONSTRAINT domain_hosts.domain_hosts_cert_source_valid CHECK (cert_source = ANY (ARRAY['none'::text, 'uploaded'::text, 'acme'::text]))
 CONSTRAINT domain_hosts.domain_hosts_created_at_not_null NOT NULL created_at
 CONSTRAINT domain_hosts.domain_hosts_domain_id_fkey FOREIGN KEY (domain_id) REFERENCES domains(id) ON DELETE CASCADE
 CONSTRAINT domain_hosts.domain_hosts_domain_id_not_null NOT NULL domain_id
@@ -1222,6 +1226,7 @@ TRIGGER dav_objects.dav_objects_delete_guard CREATE TRIGGER dav_objects_delete_g
 TRIGGER domain_dkim_keys.domain_dkim_keys_immutable CREATE TRIGGER domain_dkim_keys_immutable BEFORE UPDATE ON domain_dkim_keys FOR EACH ROW EXECUTE FUNCTION rs_dkim_keys_immutable()
 TRIGGER domain_dkim_keys.domain_dkim_keys_notify_admin CREATE TRIGGER domain_dkim_keys_notify_admin AFTER INSERT OR DELETE OR UPDATE ON domain_dkim_keys FOR EACH ROW EXECUTE FUNCTION rs_notify_admin('dns', 'domain_id')
 TRIGGER domain_dns_state.domain_dns_state_notify_admin CREATE TRIGGER domain_dns_state_notify_admin AFTER INSERT OR DELETE OR UPDATE ON domain_dns_state FOR EACH ROW EXECUTE FUNCTION rs_notify_admin('dns', 'domain_id')
+TRIGGER domain_hosts.domain_hosts_hostcert_cleanup CREATE TRIGGER domain_hosts_hostcert_cleanup AFTER DELETE OR UPDATE OF host ON domain_hosts FOR EACH ROW EXECUTE FUNCTION rs_hostcert_cleanup()
 TRIGGER domain_relays.domain_relays_notify_admin CREATE TRIGGER domain_relays_notify_admin AFTER INSERT OR DELETE OR UPDATE ON domain_relays FOR EACH ROW EXECUTE FUNCTION rs_notify_admin('outbound', 'domain_id')
 TRIGGER domains.domains_notify_admin CREATE TRIGGER domains_notify_admin AFTER INSERT OR DELETE OR UPDATE ON domains FOR EACH ROW EXECUTE FUNCTION rs_notify_admin('domains', '')
 TRIGGER domains.domains_sealed_cleanup CREATE TRIGGER domains_sealed_cleanup AFTER DELETE ON domains FOR EACH ROW EXECUTE FUNCTION rs_sealed_domain_cleanup()
@@ -1489,6 +1494,28 @@ BEGIN
   ON CONFLICT (service, instance) DO UPDATE
     SET version = EXCLUDED.version, started_at = EXCLUDED.started_at, last_seen = EXCLUDED.last_seen, status = EXCLUDED.status, detail = EXCLUDED.detail;
 END;
+$function$
+FUNCTION rs_hostcert_cleanup
+CREATE OR REPLACE FUNCTION public.rs_hostcert_cleanup()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $function$
+DECLARE
+  gone text;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    gone := OLD.host;
+  ELSIF OLD.host IS DISTINCT FROM NEW.host THEN
+    gone := OLD.host;
+  END IF;
+  IF gone IS NOT NULL THEN
+    DELETE FROM sealed_secrets
+     WHERE owner_kind = 'hostcert'
+       AND owner_id = (('x' || substr(encode(sha256(convert_to(gone, 'UTF8')), 'hex'), 1, 16))::bit(64)::bigint & 9223372036854775807);
+  END IF;
+  RETURN NULL;
+END
 $function$
 FUNCTION rs_list_member_same_domain
 CREATE OR REPLACE FUNCTION public.rs_list_member_same_domain()

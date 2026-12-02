@@ -542,6 +542,8 @@ export interface Audit {
 export interface DomainHost {
   host: string;
   state: string;
+  cert_source: string;
+  cert_not_after: number | null;
 }
 
 export interface DomainHosts {
