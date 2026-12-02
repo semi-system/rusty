@@ -66,6 +66,17 @@ describe('domains', () => {
     expect(await screen.findByRole('link', { name: 'example.org' })).toBeTruthy();
   });
 
+  it('sends the two host names with a new domain only when they are filled in', async () => {
+    const list: Answer[] = [ok({ items: [], next: null }), ok({ items: [D1], next: null })];
+    const s = await open('/', PLATFORM, { 'GET /api/v1/domains': list, 'POST /api/v1/domains': created(D1) });
+    await type(t('domains.newName'), 'example.org');
+    await type(t('domains.mailHost'), ' mail.example.org ');
+    await type(t('domains.adminHost'), 'admin.example.org');
+    await fireEvent.click(screen.getByRole('button', { name: t('common.create') }));
+    expect(await screen.findByText(t('domains.created', { name: 'example.org' }))).toBeTruthy();
+    expect(s.last('POST /api/v1/domains')!.body).toEqual({ name: 'example.org', mail_host: 'mail.example.org', admin_host: 'admin.example.org' });
+  });
+
   it('does not offer a domain administrator the creation of domains', async () => {
     await open('/', TENANT, { 'GET /api/v1/domains': ok({ items: [D1], next: null }) });
     await screen.findByRole('link', { name: 'example.org' });
@@ -303,6 +314,34 @@ describe('dns', () => {
     await fireEvent.click(screen.getByRole('button', { name: t('hosting.add') }));
     expect(await screen.findByRole('table', { name: t('hosting.list') })).toBeTruthy();
     expect(s.last('POST /api/v1/domains/example.org/dns/extra')!.body).toEqual({ name: 'blog', type: 'A', value: '192.0.2.80', ttl: 3600 });
+  });
+
+  it('lets the platform set the two host names of a domain and shows where each stands; a domain administrator only reads them', async () => {
+    const none = { mail: null, admin: null };
+    const set = { mail: { host: 'mail.example.org', state: 'pending' }, admin: { host: 'admin.example.org', state: 'ready' } };
+    const s = await open('/domains/example.org/dns', PLATFORM, {
+      'GET /api/v1/domains/example.org/dns': ok({ records: [R({})], warnings: [] }),
+      'GET /api/v1/domains/example.org/hosts': ok(none),
+      'PUT /api/v1/domains/example.org/hosts': ok(set),
+    });
+    const form = within(await screen.findByRole('form', { name: t('hosts.title') }));
+    await fireEvent.input(form.getByLabelText(t('hosts.mail')), { target: { value: ' mail.example.org ' } });
+    await fireEvent.input(form.getByLabelText(t('hosts.admin')), { target: { value: 'admin.example.org' } });
+    await fireEvent.click(form.getByRole('button', { name: t('hosts.save') }));
+    expect(await screen.findByText(t('hosts.saved'))).toBeTruthy();
+    expect(s.last('PUT /api/v1/domains/example.org/hosts')!.body).toEqual({ mail_host: 'mail.example.org', admin_host: 'admin.example.org' });
+    expect(await screen.findByText(t('hosts.state.ready'))).toBeTruthy();
+    expect(screen.getByText(t('hosts.state.pending'))).toBeTruthy();
+  });
+
+  it('shows a domain administrator the host names without a form to change them', async () => {
+    await open('/domains/example.org/dns', TENANT, {
+      'GET /api/v1/domains/example.org/dns': ok({ records: [R({})], warnings: [] }),
+      'GET /api/v1/domains/example.org/hosts': ok({ mail: { host: 'mail.example.org', state: 'ready' }, admin: null }),
+    });
+    expect(await screen.findByText('mail.example.org')).toBeTruthy();
+    expect(screen.getByText(t('hosts.none'))).toBeTruthy();
+    expect(screen.queryByRole('button', { name: t('hosts.save') })).toBeNull();
   });
 
   it('shows an unknown status as undecided, never as the raw value from the server', async () => {

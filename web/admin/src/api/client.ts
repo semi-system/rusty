@@ -1,7 +1,7 @@
 // The API client: the contract's endpoints as typed calls. It knows the three rules of a state-changing request (design section 5): the JSON content type,
 // the CSRF token of the session (the browser adds `Origin` itself) and that a failure is a fixed code, never text to show.
 
-import type { Account, Transfer, TransferList, MailRules, Backups, Migration, MigrationList, Search, SearchQueued, CertificateList, Stats, PlatformSettings, Audit, AccountCreated, AdminEntry, Alias, Dkim, DkimList, DnsRecords, DnsHosting, Domain, Me, DomainSettings, ImportResult, MailList, Member, Members, Monitor, Plan, PlanList, QueueList, Routing, Trace, Protocols, Queue, Relay, SetupState, Storage } from './types';
+import type { Account, Transfer, TransferList, MailRules, Backups, Migration, MigrationList, Search, SearchQueued, CertificateList, Stats, PlatformSettings, Audit, AccountCreated, AdminEntry, Alias, Dkim, DkimList, DnsRecords, DnsHosting, Domain, DomainHosts, Me, DomainSettings, ImportResult, MailList, Member, Members, Monitor, Plan, PlanList, QueueList, Routing, Trace, Protocols, Queue, Relay, SetupState, Storage } from './types';
 import type { MessageKey } from '../i18n';
 
 /** A page of a list, the cursor of the next one and how many rows match in all. */
@@ -203,8 +203,18 @@ export class Client {
     return this.call('GET', `/api/v1/domains${cursor(after, opts)}`);
   }
 
-  createDomain(name: string): Promise<Domain> {
-    return this.call('POST', '/api/v1/domains', { name });
+  /** A new domain; the two host names are sent only when they are filled in. */
+  createDomain(name: string, hosts?: { mail_host?: string; admin_host?: string }): Promise<Domain> {
+    return this.call('POST', '/api/v1/domains', { name, ...hosts });
+  }
+
+  domainHosts(domain: string): Promise<DomainHosts> {
+    return this.call('GET', `/api/v1/domains/${seg(domain)}/hosts`);
+  }
+
+  /** A field that is absent is left as it is; an empty one removes that host. */
+  setDomainHosts(domain: string, hosts: { mail_host?: string; admin_host?: string }): Promise<DomainHosts> {
+    return this.call('PUT', `/api/v1/domains/${seg(domain)}/hosts`, hosts);
   }
 
   setDomainEnabled(name: string, enabled: boolean): Promise<Domain> {

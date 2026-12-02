@@ -538,3 +538,15 @@ export interface Audit {
   items: AuditEntry[];
   next: number | null;
 }
+
+/** One host name of a domain (docs/design-tenant-hosts.md): its name and where its certificate stands (`pending`, `dns_ok`, `ready`). */
+export interface DomainHost {
+  host: string;
+  state: string;
+}
+
+/** The mail host (webmail, mail programs, calendars and the auto-setup: one name) and the admin host of a domain; `null` when none is set. */
+export interface DomainHosts {
+  mail: DomainHost | null;
+  admin: DomainHost | null;
+}
