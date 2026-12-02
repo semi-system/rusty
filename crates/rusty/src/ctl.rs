@@ -282,6 +282,7 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
         let admins = rusty_store::AdminStore::with_repo(store.repos().admin.clone());
         let mut env = CtlEnv {
             directory: &directory,
+            hosts: Some(store.repos().hosts.as_ref()),
             passwords: &mut passwords,
             hostname: cfg.hostname.as_deref(),
             config_note: &note,

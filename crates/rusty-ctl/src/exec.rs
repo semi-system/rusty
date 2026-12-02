@@ -53,6 +53,8 @@ pub trait PasswordReader {
 /// What the commands need from their environment.
 pub struct CtlEnv<'a> {
     pub directory: &'a Directory,
+    /// The host names of domains (`domain add --mail-host/--admin-host`); the composition root gives it for the commands that save them.
+    pub hosts: Option<&'a dyn rusty_store::HostsRepo>,
     pub passwords: &'a mut dyn PasswordReader,
     /// `hostname` of the configuration, for the DNS hints of `check`.
     pub hostname: Option<&'a str>,
@@ -796,16 +798,29 @@ pub async fn execute(command: &Command, env: &mut CtlEnv<'_>) -> Result<Outcome,
     match command {
         Command::Help => Ok(Outcome::new(crate::args::USAGE, json!({ "usage": crate::args::USAGE }))),
 
-        Command::DomainAdd { name } => {
+        Command::DomainAdd { name, mail_host, admin_host } => {
             let d = env.directory;
+            let wanted: Vec<(&str, &String)> = [("mail", mail_host), ("admin", admin_host)].into_iter().filter_map(|(k, h)| h.as_ref().map(|h| (k, h))).collect();
+            // The names are saved with the domain; a command that asks for them without the store that keeps them says so before anything is made.
+            if !wanted.is_empty() && env.hosts.is_none() {
+                return Err(CtlError::runtime("the host names cannot be saved here: the command has no access to the store that keeps them".to_owned()));
+            }
             d.create_domain(name).await.map_err(|e| map_error(&e, "domain"))?;
             let info = domain_named(d, name).await?;
+            if let Some(hosts) = env.hosts {
+                for (kind, host) in &wanted {
+                    if let Err(e) = hosts.set(info.id, kind, host, None).await {
+                        // A name another domain has: the domain is not left half made.
+                        let _ = d.delete_domain(info.id).await;
+                        return Err(map_error(&e, "host"));
+                    }
+                }
+            }
+            let names: Vec<String> = wanted.iter().map(|(k, h)| format!("{k} host {h}")).collect();
+            let hosts_note = if names.is_empty() { String::new() } else { format!("\nnames: {}", names.join(", ")) };
             Ok(Outcome::new(
-                format!(
-                    "domain {} created\nnext: rustyctl account add postmaster@{} --prompt",
-                    info.name, info.name
-                ),
-                json!({ "domain": info.name, "status": info.status.as_str() }),
+                format!("domain {} created{hosts_note}\nnext: rustyctl account add postmaster@{} --prompt", info.name, info.name),
+                json!({ "domain": info.name, "status": info.status.as_str(), "mail_host": mail_host, "admin_host": admin_host }),
             ))
         }
 

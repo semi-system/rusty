@@ -28,7 +28,8 @@ pub enum PasswordSource {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    DomainAdd { name: String },
+    /// `domain add <name> [--mail-host H] [--admin-host H]`: the two host names of the domain (docs/design-tenant-hosts.md) are saved with it when given.
+    DomainAdd { name: String, mail_host: Option<String>, admin_host: Option<String> },
     DomainList,
     DomainDisable { name: String },
     DomainEnable { name: String },
@@ -134,7 +135,7 @@ pub const DEFAULT_SELECTOR: &str = "rusty";
 
 pub const USAGE: &str = "usage: rustyctl [--config FILE | --dev [--data-dir DIR]] [--json] <command>\n\
 \n\
-  domain add <name> | list | disable <name> | enable <name>\n\
+  domain add <name> [--mail-host H] [--admin-host H] | list | disable <name> | enable <name>\n\
   domain dns <name>                          the DNS records to publish (addresses, SPF, DKIM, DMARC, SRV)\n\
   domain check <name>                        check them against live DNS and record the result (exit 1 if a required one is wrong)\n\
   account add <addr> [--password-stdin | --prompt]\n\
@@ -194,6 +195,8 @@ pub fn parse_args(args: &[String]) -> Result<Parsed, UsageError> {
     let mut help = false;
     let mut without_roles = false;
     let mut sealed = false;
+    let mut mail_host: Option<String> = None;
+    let mut admin_host: Option<String> = None;
     let mut relay_host: Option<String> = None;
     let mut relay_port: Option<String> = None;
     let mut relay_tls: Option<String> = None;
@@ -226,6 +229,8 @@ pub fn parse_args(args: &[String]) -> Result<Parsed, UsageError> {
             "--config" => config = Some(PathBuf::from(it.next().ok_or(err("--config needs a value"))?)),
             "--data-dir" => data_dir = Some(PathBuf::from(it.next().ok_or(err("--data-dir needs a value"))?)),
             "--selector" => selector = Some(it.next().ok_or(err("--selector needs a value"))?.clone()),
+            "--mail-host" => mail_host = Some(it.next().ok_or(err("--mail-host needs a value"))?.clone()),
+            "--admin-host" => admin_host = Some(it.next().ok_or(err("--admin-host needs a value"))?.clone()),
             "--host" => relay_host = Some(it.next().ok_or(err("--host needs a value"))?.clone()),
             "--port" => relay_port = Some(it.next().ok_or(err("--port needs a value"))?.clone()),
             "--tls" => relay_tls = Some(it.next().ok_or(err("--tls needs a value"))?.clone()),
@@ -320,6 +325,9 @@ pub fn parse_args(args: &[String]) -> Result<Parsed, UsageError> {
     if state.is_some() && !matches!(words.as_slice(), ["storage", "backend", "set", _, _]) {
         return Err(err("--state applies to storage backend set only"));
     }
+    if (mail_host.is_some() || admin_host.is_some()) && !matches!(words.as_slice(), ["domain", "add", _]) {
+        return Err(err("--mail-host and --admin-host apply to domain add only"));
+    }
     let relay_opts = relay_host.is_some() || relay_port.is_some() || relay_tls.is_some() || relay_user.is_some() || relay_spf.is_some();
     if relay_opts && !matches!(words.as_slice(), ["domain", "relay", "set", _]) {
         return Err(err("--host, --port, --tls, --user and --spf-include apply to domain relay set only"));
@@ -331,7 +339,12 @@ pub fn parse_args(args: &[String]) -> Result<Parsed, UsageError> {
     match words.as_slice() {
         ["domain", "add", name] => {
             plain()?;
-            done(Command::DomainAdd { name: (*name).to_owned() })
+            let clean = |v: &Option<String>, bad: &'static str| -> Result<Option<String>, UsageError> { v.as_deref().map(|h| rusty_core::config::clean_domain_host(h).ok_or_else(|| err(bad))).transpose() };
+            let (m, a) = (clean(&mail_host, "--mail-host is not a host name (two labels or more, not an address)")?, clean(&admin_host, "--admin-host is not a host name (two labels or more, not an address)")?);
+            if m.is_some() && m == a {
+                return Err(err("--mail-host and --admin-host are two different names"));
+            }
+            done(Command::DomainAdd { name: (*name).to_owned(), mail_host: m, admin_host: a })
         }
         ["domain", "list"] => {
             plain()?;

@@ -17,7 +17,7 @@ async fn account(b: &Backend, addr: &str) -> rusty_core::AccountId {
 #[tokio::test]
 async fn deleted_mail_is_listed_and_recovered_and_a_mailbox_goes_out_and_comes_in_as_mbox() {
     for_each_backend(|b| async move {
-        b.run(Command::DomainAdd { name: "example.org".into() }, &[]).await.unwrap();
+        b.run(Command::DomainAdd { name: "example.org".into(), mail_host: None, admin_host: None }, &[]).await.unwrap();
         let alice = account(&b, "alice@example.org").await;
         let bob = account(&b, "bob@example.org").await;
         let mail = b.mail.clone().unwrap();
@@ -74,7 +74,7 @@ async fn deleted_mail_is_listed_and_recovered_and_a_mailbox_goes_out_and_comes_i
 #[tokio::test]
 async fn a_mailbox_goes_out_as_a_maildir_with_its_flags_in_the_names_and_comes_back_in() {
     for_each_backend(|b| async move {
-        b.run(Command::DomainAdd { name: "example.org".into() }, &[]).await.unwrap();
+        b.run(Command::DomainAdd { name: "example.org".into(), mail_host: None, admin_host: None }, &[]).await.unwrap();
         let alice = account(&b, "alice@example.org").await;
         let carol = account(&b, "carol@example.org").await;
         let mail = b.mail.clone().unwrap();

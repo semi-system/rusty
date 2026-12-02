@@ -756,3 +756,10 @@ impl DnsCheckConfig {
         }
     }
 }
+
+/// A host name of a domain (its mail host or admin host, docs/design-tenant-hosts.md) as it may be saved: trimmed and lower-cased, two labels or more, no trailing dot, not an IP address, valid by [`valid_hostname`].
+pub fn clean_domain_host(raw: &str) -> Option<String> {
+    let h = raw.trim().to_ascii_lowercase();
+    let ok = h.len() <= 253 && !h.ends_with('.') && h.contains('.') && h.parse::<IpAddr>().is_err() && valid_hostname(&h);
+    ok.then_some(h)
+}
