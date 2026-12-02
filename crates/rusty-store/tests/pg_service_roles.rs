@@ -141,6 +141,8 @@ async fn each_service_keeps_to_its_own_writes() {
         ("rusty_webmail", "dav_tombstones", "DELETE", true),
         ("rusty_webmail", "dav_objects", "DELETE", false),
         ("rusty_admin", "domain_hosts", "INSERT", true),
+        ("rusty_dns", "domain_hosts", "INSERT", false),
+        ("rusty_outbound", "domain_hosts", "INSERT", false),
         ("rusty_admin", "domain_hosts", "DELETE", true),
         ("rusty_imap", "domain_hosts", "INSERT", false),
         ("rusty_webmail", "domain_hosts", "INSERT", false),

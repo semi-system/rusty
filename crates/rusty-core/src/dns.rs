@@ -449,6 +449,24 @@ pub fn records_with_facts(domain: &str, facts: &MailFacts<'_>, keys: &[(&str, &s
     Ok((records, warnings))
 }
 
+/// The records of `domain` as [`records_with_facts`] gives them, and besides one `A`/`AAAA` record per public address for each **host name of the domain** `(kind, host)` (docs/design-tenant-hosts.md, section 4): `mail` is
+/// the address people type into a mail program and a browser, `admin` the one of the admin web. They are **required**: a host whose records are not there cannot get a certificate. The name is the host itself (it may
+/// lie outside the domain, in the zone of whoever the customer uses; then the customer publishes it there).
+pub fn records_with_hosts(domain: &str, facts: &MailFacts<'_>, keys: &[(&str, &str, &str)], hosts: &[(&str, &str)]) -> Result<(Vec<DnsRecord>, Vec<&'static str>)> {
+    let (mut records, warnings) = records_with_facts(domain, facts, keys)?;
+    for (kind, host) in hosts {
+        let purpose = match *kind {
+            "mail" => "Your mail address: webmail, mail programs and calendar apps (the mail host)",
+            "admin" => "Your admin address (the admin host)",
+            _ => continue,
+        };
+        for ip in facts.public_ips {
+            records.push(DnsRecord { name: (*host).to_owned(), rtype: if ip.is_ipv4() { RecordType::A } else { RecordType::Aaaa }, value: ip.to_string(), ttl_hint: TTL, purpose, required: Requirement::Required });
+        }
+    }
+    Ok((records, warnings))
+}
+
 /// Most characters of the value of a tenant's own TXT record.
 pub const MAX_EXTRA_TXT: usize = 2000;
 

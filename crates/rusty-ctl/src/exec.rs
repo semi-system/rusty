@@ -1328,8 +1328,10 @@ async fn records_of(env: &CtlEnv<'_>, dom: &DomainInfo) -> Result<(Vec<DnsRecord
     };
     let stored = env.dns.dkim_keys(dom.id).await.map_err(|e| map_error(&e, "dkim keys"))?;
     let keys: Vec<(&str, &str, &str)> = stored.iter().map(|k| (k.selector.as_str(), k.algorithm.as_str(), k.public_key_b64.as_str())).collect();
+    let names = env.dns.host_names(dom.id).await.map_err(|e| map_error(&e, "host names"))?;
+    let hosts: Vec<(&str, &str)> = names.iter().map(|(k, h)| (k.as_str(), h.as_str())).collect();
     let facts = rusty_core::dns::MailFacts { mail_host: host, public_ips: env.outbound.public_ips, spf_include: env.outbound.spf_include };
-    rusty_core::dns::records_with_facts(&dom.name, &facts, &keys).map_err(|e| map_error(&e, "dns records"))
+    rusty_core::dns::records_with_hosts(&dom.name, &facts, &keys, &hosts).map_err(|e| map_error(&e, "dns records"))
 }
 
 fn warning_text(code: &str) -> &'static str {

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rusty_core::config::{DnsConfig, StartupConfig};
-use rusty_core::dns::{records_with_facts, DnsRecord, MailFacts, RecordType, Requirement};
+use rusty_core::dns::{DnsRecord, MailFacts, RecordType, Requirement};
 use rusty_core::{Error, Result};
 use rusty_store::{DnsZoneRepo, ExtraRecord, HostedDomain, Store};
 use tokio::net::UdpSocket;
@@ -39,7 +39,8 @@ pub fn build_zones(hosted: &[HostedDomain], cfg: &DnsConfig, serial: u32) -> Zon
         let keys: Vec<(&str, &str, &str)> = d.dkim.iter().map(|(s, a, k)| (s.as_str(), a.as_str(), k.as_str())).collect();
         let facts = MailFacts { mail_host: &cfg.mail_host, public_ips: &cfg.public_ips, spf_include: d.spf_include.as_deref() };
         // A domain whose records cannot be generated (a bad key in the database) is left out: better no zone than a wrong one.
-        let Ok((mut records, _)) = records_with_facts(&d.name, &facts, &keys) else { continue };
+        let hosts: Vec<(&str, &str)> = d.hosts.iter().map(|(k, h)| (k.as_str(), h.as_str())).collect();
+        let Ok((mut records, _)) = rusty_core::dns::records_with_hosts(&d.name, &facts, &keys, &hosts) else { continue };
         let mut cnames = Vec::new();
         for e in &d.extra {
             if e.rtype == "CNAME" {
@@ -178,6 +179,7 @@ mod tests {
                 ExtraRecord { id: 3, name: "blog".into(), rtype: "A".into(), value: "192.0.2.80".into(), ttl: 60 },
                 ExtraRecord { id: 4, name: "bad".into(), rtype: "A".into(), value: "not an address".into(), ttl: 60 },
             ],
+            hosts: vec![("mail".into(), "mail.hosted.test".into()), ("admin".into(), "admin.hosted.test".into())],
         }]
     }
 
@@ -197,6 +199,9 @@ mod tests {
         assert_eq!(ask(&z, "s1._domainkey.hosted.test", RType::Txt).answers.len(), 1);
         let www = ask(&z, "www.hosted.test", RType::A);
         assert!(www.answers.len() == 1 && matches!(www.answers[0].rdata, Rdata::Cname(ref t) if t == "hosted.test"), "the tenant's CNAME stands (the apex has no address of its own)");
+        // The two host names of the domain are answered with the addresses of the platform.
+        assert_eq!(ask(&z, "mail.hosted.test", RType::A).answers.len(), 1, "the mail host of the domain has an address");
+        assert_eq!(ask(&z, "admin.hosted.test", RType::A).answers.len(), 1, "and so has its admin host");
     }
 
     #[test]
