@@ -1,7 +1,7 @@
 // The API client: the contract's endpoints as typed calls. It knows the three rules of a state-changing request (design section 5): the JSON content type,
 // the CSRF token of the session (the browser adds `Origin` itself) and that a failure is a fixed code, never text to show.
 
-import type { Account, Transfer, TransferList, MailRules, Backups, Migration, MigrationList, Search, SearchQueued, CertificateList, Stats, PlatformSettings, Audit, AccountCreated, AdminEntry, Alias, Dkim, DkimList, DnsRecords, DnsHosting, Domain, DomainHosts, Me, DomainSettings, ImportResult, MailList, Member, Members, Monitor, Plan, PlanList, QueueList, Routing, Trace, Protocols, Queue, Relay, SetupState, Storage } from './types';
+import type { Account, Transfer, TransferList, MailRules, Backups, Migration, MigrationList, Search, SearchQueued, CertificateList, Stats, PlatformSettings, Audit, AccountCreated, AdminEntry, Alias, Dkim, DkimList, DnsRecords, DnsHosting, Domain, DomainBackup, DomainHosts, Me, DomainSettings, ImportResult, MailList, Member, Members, Monitor, Plan, PlanList, QueueList, Routing, Trace, Protocols, Queue, Relay, SetupState, Storage } from './types';
 import type { MessageKey } from '../i18n';
 
 /** A page of a list, the cursor of the next one and how many rows match in all. */
@@ -215,6 +215,27 @@ export class Client {
   /** A field that is absent is left as it is; an empty one removes that host. */
   setDomainHosts(domain: string, hosts: { mail_host?: string; admin_host?: string }): Promise<DomainHosts> {
     return this.call('PUT', `/api/v1/domains/${seg(domain)}/hosts`, hosts);
+  }
+
+  domainBackup(domain: string): Promise<DomainBackup> {
+    return this.call('GET', `/api/v1/domains/${seg(domain)}/backup`);
+  }
+
+  /** The keys are sent only when they are entered (both or neither); an empty pair leaves the stored ones. */
+  putDomainBackup(domain: string, input: { endpoint: string; region: string; bucket: string; prefix: string; path_style: boolean; interval_hours: number; start_hour: number; keep: number; access_key?: string; secret_key?: string }): Promise<DomainBackup> {
+    return this.call('PUT', `/api/v1/domains/${seg(domain)}/backup`, input);
+  }
+
+  async checkDomainBackup(domain: string): Promise<void> {
+    await this.call('POST', `/api/v1/domains/${seg(domain)}/backup/check`);
+  }
+
+  async runDomainBackup(domain: string): Promise<void> {
+    await this.call('POST', `/api/v1/domains/${seg(domain)}/backup/run`);
+  }
+
+  switchDomainBackup(domain: string, enabled: boolean): Promise<DomainBackup> {
+    return this.call('POST', `/api/v1/domains/${seg(domain)}/backup/switch`, { enabled });
   }
 
   setDomainEnabled(name: string, enabled: boolean): Promise<Domain> {

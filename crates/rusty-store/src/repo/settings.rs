@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use rusty_core::Result;
 
 /// The optional protocols that can be switched, by key (the closed list of the table's check).
-pub const PROTOCOLS: &[&str] = &["pop3"];
+pub const PROTOCOLS: &[&str] = &["pop3", "domain_backup"];
 
 #[async_trait]
 pub trait SettingsRepo: Send + Sync {

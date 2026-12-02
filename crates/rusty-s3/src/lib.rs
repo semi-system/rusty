@@ -9,6 +9,8 @@
 
 pub mod check_job;
 pub mod client;
+pub mod domain_backup;
+pub mod domain_backup_run;
 pub mod error;
 pub mod http;
 pub mod opener;
@@ -17,10 +19,13 @@ pub mod policy;
 pub mod probe;
 pub mod sigv4;
 pub mod store;
+pub mod upload;
 mod time;
 mod xml;
 
 pub use check_job::{enqueue_storage_check, Prober, S3Prober, StorageCheckWorker, STORAGE_CHECK_JOB_KIND};
+pub use domain_backup_run::DomainBackupService;
+pub use domain_backup::{BackupProber, DomainBackupCheckWorker, S3BackupProber};
 pub use client::{Credentials, ListPage, ObjectMeta, S3Client, S3Config};
 pub use error::S3Fail;
 pub use http::{Connector, DirectConnector};
@@ -28,3 +33,4 @@ pub use opener::{S3StoreOpener, ACCESS_KEY_PURPOSE, OWNER_KIND, SECRET_KEY_PURPO
 pub use platform::{platform_client, platform_store};
 pub use policy::PolicyConnector;
 pub use store::S3BlobStore;
+pub use upload::StreamUpload;

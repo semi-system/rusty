@@ -84,6 +84,7 @@ async fn build(with_sealing: bool) -> Rig {
         dns: rusty_store::DnsStore::with_repo(repos.dns.clone()),
         dns_zone: repos.dns_zone.clone(),
         hosts: repos.hosts.clone(),
+        domain_backups: repos.domain_backups.clone(),
         relays: rusty_store::RelayStore::with_repo(repos.relay.clone()),
         blob_stores: rusty_store::BlobStoreAdmin::with_repo(repos.blob_stores.clone()),
         pools: rusty_store::BlobPoolAdmin::with_repos(repos.blob_stores.clone(), repos.blob_pool.clone()),
@@ -105,6 +106,7 @@ async fn build(with_sealing: bool) -> Rig {
     let app = Arc::new(AdminApp::new(auth, dir.clone(), admins.clone(), None, ORIGIN, SessionConfig::default()).with_services(services).with_live(rusty_admin::live::Hub::with_timing(Duration::from_millis(300), Duration::from_millis(200))));
     let router = rusty_admin::autoconfig::routes(app.clone(), rusty_admin::dns::routes(app.clone(), outbound_routes(app.clone(), storage_routes(app.clone(), manage_routes(app.clone(), session_routes(app.clone(), Router::new()))))));
     let router = rusty_admin::hosts::routes(app.clone(), router);
+    let router = rusty_admin::backup::routes(app.clone(), router);
     let router = rusty_admin::monitor::routes(app.clone(), router);
     let router = rusty_admin::admins::routes(app.clone(), router);
     let router = rusty_admin::live::routes(app.clone(), router);

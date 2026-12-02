@@ -47,6 +47,8 @@ pub struct Services {
     pub dns_zone: Arc<dyn rusty_store::DnsZoneRepo>,
     /// The mail host and the admin host of the domains (docs/design-tenant-hosts.md).
     pub hosts: Arc<dyn rusty_store::HostsRepo>,
+    /// The backup of a domain to its own S3 (docs/design-domain-backup.md).
+    pub domain_backups: Arc<dyn rusty_store::DomainBackupRepo>,
     pub relays: rusty_store::RelayStore,
     /// The blob stores of domains (docs/design-s3-per-tenant.md).
     pub blob_stores: rusty_store::BlobStoreAdmin,

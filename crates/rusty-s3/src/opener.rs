@@ -48,6 +48,18 @@ impl S3StoreOpener {
         S3StoreOpener { reader, unsealer, tls, connector: Arc::new(PolicyConnector { timeout: Duration::from_secs(5) }), deadline: Duration::from_secs(60) }
     }
 
+    pub(crate) async fn secret_of(&self, owner: &str, id: i64, purpose: &str) -> Result<String> {
+        self.secret(owner, id, purpose).await
+    }
+
+    pub(crate) fn deadline(&self) -> Duration {
+        self.deadline
+    }
+
+    pub(crate) fn build(&self, cfg: S3Config, creds: Credentials) -> Result<S3Client> {
+        S3Client::new(cfg, creds, self.connector.clone(), Some(self.tls.clone()))
+    }
+
     async fn secret(&self, owner: &str, id: i64, purpose: &str) -> Result<String> {
         let row = self.reader.get(owner, id, purpose).await?.ok_or_else(|| Error::Invalid("the blob store has no credentials".into()))?;
         let context = rusty_seal::Context::new(owner, id, purpose)?;
