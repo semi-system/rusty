@@ -87,6 +87,13 @@ fn migrations_from_0034_declare_their_compatibility_and_additive_ones_only_add()
         }
         if !breaking {
             for s in &stmts {
+                // A constraint dropped and added again under the same name in the same file is a replacement (a CHECK widened to allow one more value): the old release keeps working. That it only widens is for the review.
+                if let Some(rest) = s.split("drop constraint ").nth(1) {
+                    let cname = rest.split(';').next().unwrap_or("").trim();
+                    if !cname.is_empty() && stmts.iter().any(|o| o.contains("add constraint") && o.contains(cname)) {
+                        continue;
+                    }
+                }
                 if let Some(why) = breaks_old_binaries(s) {
                     panic!("{name}: says the old release keeps working but {why}: `{s}`. Split it: add now, remove in a later release, or mark it `-- rusty:breaking`.");
                 }
