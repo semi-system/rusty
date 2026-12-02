@@ -54,3 +54,22 @@ async fn a_name_that_is_not_allowed_is_refused_and_a_domain_refused_for_its_name
     // Without a host name a domain is made as before.
     assert_eq!(root.post("/api/v1/domains", json!({ "name": "six.test" })).await.status, 201);
 }
+
+#[tokio::test]
+async fn the_dns_page_lists_the_address_records_of_the_hosts_of_the_domain() {
+    let r = rig().await;
+    make_admin(&r, "root@home.test", false).await;
+    let root = Client::sign_in(r.addr, "root@home.test").await;
+    root.post("/api/v1/domains", json!({ "name": "one.test", "mail_host": "mail.one.test", "admin_host": "admin.one.test" })).await;
+    root.post("/api/v1/domains", json!({ "name": "plain.test" })).await;
+    let recs = root.get("/api/v1/domains/one.test/dns").await.json()["records"].as_array().unwrap().clone();
+    let of = |name: &str| recs.iter().filter(|x| x["name"] == name).cloned().collect::<Vec<_>>();
+    for (name, purpose) in [("mail.one.test", "Your mail address"), ("admin.one.test", "Your admin address")] {
+        let found = of(name);
+        assert_eq!(found.len(), 1, "{name}: one A record per public address of the rig");
+        assert_eq!((found[0]["type"].as_str(), found[0]["value"].as_str(), found[0]["required"].as_str()), (Some("A"), Some("203.0.114.5"), Some("required")), "{name}");
+        assert!(found[0]["purpose"].as_str().unwrap().starts_with(purpose), "{name}");
+    }
+    let plain = root.get("/api/v1/domains/plain.test/dns").await.json()["records"].as_array().unwrap().clone();
+    assert!(plain.iter().all(|x| !x["purpose"].as_str().unwrap_or("").starts_with("Your ")), "a domain without host names has none of these records");
+}

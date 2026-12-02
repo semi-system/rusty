@@ -122,6 +122,8 @@ pub trait DnsRepo: Send + Sync {
     ) -> Result<(DkimKeyRow, bool)>;
     /// The domain's DKIM public keys, ordered by selector.
     async fn dkim_keys(&self, domain: DomainId) -> Result<Vec<DkimKeyRow>>;
+    /// The host names of the domain as `(kind, host)`, the mail host first (docs/design-tenant-hosts.md): what the DNS records of the domain add to its own.
+    async fn host_names(&self, domain: DomainId) -> Result<Vec<(String, String)>>;
     /// Schedule the retirement of these selectors `delay_secs` from now (a selector already scheduled keeps its earlier time).
     async fn schedule_dkim_retirements(&self, domain: DomainId, selectors: &[String], delay_secs: i64) -> Result<()>;
     /// The retirements that are due at `now` (unix seconds), at most `limit`.
@@ -185,6 +187,7 @@ pub(crate) mod sql {
     pub const SCHEDULE_RETIRE: &str = "INSERT INTO dkim_retirements (domain_id, selector, retire_at) SELECT $1, x, {NOW} + $3 FROM unnest($2::text[]) AS x ON CONFLICT (domain_id, selector) DO NOTHING";
     pub const DUE_RETIRE: &str = "SELECT domain_id, selector FROM dkim_retirements WHERE retire_at <= $1 ORDER BY retire_at LIMIT $2";
     pub const CLEAR_RETIRE: &str = "DELETE FROM dkim_retirements WHERE domain_id = $1 AND selector = $2";
+    pub const HOST_NAMES: &str = "SELECT kind, host FROM domain_hosts WHERE domain_id = $1 ORDER BY kind DESC";
     pub const LIST_KEYS: &str = "SELECT selector, algorithm, public_key_b64, created_at FROM domain_dkim_keys \
         WHERE domain_id = $1 ORDER BY selector";
     pub const DUE: &str = "SELECT d.id, d.name FROM domains d \

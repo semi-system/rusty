@@ -26,6 +26,8 @@ pub struct HostedDomain {
     /// The SPF include of the relay the domain sends through, if any.
     pub spf_include: Option<String>,
     pub extra: Vec<ExtraRecord>,
+    /// `(kind, host)` of the host names of the domain (docs/design-tenant-hosts.md): the zone answers them with the addresses of the platform.
+    pub hosts: Vec<(String, String)>,
 }
 
 #[async_trait]
@@ -46,6 +48,7 @@ pub(crate) mod sql {
     pub const HOSTED: &str = "SELECT d.id, d.name, r.spf_include FROM domains d LEFT JOIN domain_relays r ON r.domain_id = d.id WHERE d.dns_mode = 'hosted' AND d.status = 'active' ORDER BY d.name";
     pub const KEYS: &str = "SELECT domain_id, selector, algorithm, public_key_b64 FROM domain_dkim_keys WHERE domain_id = ANY($1) ORDER BY domain_id, selector";
     pub const EXTRAS_OF: &str = "SELECT id, name, rtype, value, ttl FROM domain_dns_extra WHERE domain_id = $1 ORDER BY id";
+    pub const HOSTS_OF_MANY: &str = "SELECT domain_id, kind, host FROM domain_hosts WHERE domain_id = ANY($1) ORDER BY domain_id, kind DESC";
     pub const EXTRAS_OF_MANY: &str = "SELECT domain_id, id, name, rtype, value, ttl FROM domain_dns_extra WHERE domain_id = ANY($1) ORDER BY domain_id, id";
     pub const SET_MODE: &str = "UPDATE domains SET dns_mode = $2 WHERE id = $1";
     pub const MODE: &str = "SELECT dns_mode FROM domains WHERE id = $1";

@@ -188,6 +188,7 @@ BEGIN
     GRANT SELECT (domain_id, selector, algorithm, public_key_b64) ON domain_dkim_keys TO rusty_dns;
     GRANT SELECT (domain_id, spf_include) ON domain_relays TO rusty_dns;
     GRANT SELECT ON domain_dns_extra TO rusty_dns;
+    GRANT SELECT (domain_id, kind, host) ON domain_hosts TO rusty_dns;   -- the zone of a hosted domain answers the host names of the domain (docs/design-tenant-hosts.md)
   END IF;
 
   -- rusty_outbound: the delivery worker. Claims and finishes jobs, reads the message and the DKIM and relay settings, writes the DNS check state.
@@ -195,6 +196,7 @@ BEGIN
     EXECUTE format('GRANT SELECT (%s) ON accounts TO rusty_outbound', cols);
     GRANT SELECT ON domains, aliases, domain_aliases, lists, list_members, mailboxes, folders, messages, deliveries, blobs, blob_locations, blob_stores, blob_backends, sealed_secrets,
       domain_dkim_keys, domain_relays, domain_dns_config TO rusty_outbound;
+    GRANT SELECT (domain_id, kind, host) ON domain_hosts TO rusty_outbound;   -- the DNS check looks for the records of the domain's host names too
     GRANT SELECT, INSERT, UPDATE, DELETE ON jobs, domain_dns_state, domain_dns_event TO rusty_outbound;
     GRANT INSERT ON mail_log TO rusty_outbound;   -- the delivery log (docs/design-queue.md)
     GRANT SELECT, INSERT, UPDATE ON job_turns TO rusty_outbound;   -- the turn order of the tenants (docs/design-fair-claim.md)
