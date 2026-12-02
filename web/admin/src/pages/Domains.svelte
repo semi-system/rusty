@@ -23,6 +23,8 @@
   const narrowed = $derived(q.trim() !== '' || status !== '');
   let error = $state<unknown>(null);
   let name = $state('');
+  let mailHost = $state('');
+  let adminHost = $state('');
   let busy = $state(false);
   let created = $state<string | null>(null);
   let deleted = $state<string | null>(null);
@@ -71,9 +73,15 @@
     error = null;
     created = null;
     try {
-      const d = await app.client.createDomain(name);
+      // The host names go with the domain only when they are filled in.
+      const hosts: { mail_host?: string; admin_host?: string } = {};
+      if (mailHost.trim() !== '') hosts.mail_host = mailHost.trim();
+      if (adminHost.trim() !== '') hosts.admin_host = adminHost.trim();
+      const d = await app.client.createDomain(name, hosts);
       created = d.name;
       name = '';
+      mailHost = '';
+      adminHost = '';
       await load();
     } catch (err) {
       error = err;
@@ -144,6 +152,14 @@
         <label>
           {t('domains.newName')}
           <input bind:value={name} name="name" type="text" autocapitalize="none" spellcheck="false" required />
+        </label>
+        <label>
+          {t('domains.mailHost')}
+          <input bind:value={mailHost} name="mail_host" type="text" autocapitalize="none" spellcheck="false" placeholder={name === '' ? 'mail.example.org' : 'mail.' + name} />
+        </label>
+        <label>
+          {t('domains.adminHost')}
+          <input bind:value={adminHost} name="admin_host" type="text" autocapitalize="none" spellcheck="false" placeholder={name === '' ? 'admin.example.org' : 'admin.' + name} />
         </label>
         <button type="submit" disabled={busy}>{busy ? t('common.creating') : t('common.create')}</button>
       </form>

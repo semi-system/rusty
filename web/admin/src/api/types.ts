@@ -538,3 +538,13 @@ export interface Audit {
   items: AuditEntry[];
   next: number | null;
 }
+
+export interface DomainHost {
+  host: string;
+  state: string;
+}
+
+export interface DomainHosts {
+  mail: DomainHost | null;
+  admin: DomainHost | null;
+}
