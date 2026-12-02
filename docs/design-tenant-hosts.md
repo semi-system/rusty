@@ -1,70 +1,80 @@
-# Own host names for a customer's domain (webmail and admin)
+# Host names per domain: one mail host and one admin host, entered when a domain is made
 
-Status: **design, for approval** (2026-11-25). Decided by the owner: a domain gets **two fields**, a *webmail host* and an *admin host*; the certificates are ordered by the edge **by itself** (Let's Encrypt, HTTP-01) once the
-customer has pointed the name at the platform.
+Status: **design v2, decided by the owner** (2026-12-02), replacing the first version (2026-11-25). Built in the steps of section 9; nothing of it is built yet except where a step says so.
 
-## 1. What it is for
+## 1. The decision
 
-A customer who adds `capturer.io.vn` to the platform wants their people to open `https://mail.capturer.io.vn` (the webmail) and their administrators `https://admin.capturer.io.vn`, not the platform's names.
-Today everyone uses the platform's `MAIL_HOST` (webmail and mail clients) and `ADMIN_HOST`; a domain has no host names of its own (`docs/first-mail.md`).
-
-Out of scope: IMAP and SMTP stay on the platform's mail host (the edge ends TLS for 993 and 465 with the mail host's certificate; the ports that start in plain text, 143 and 587, present the service's certificate of that
-one name, so a customer name there would not match). The auto-setup answers (`autoconfig`, Autodiscover, the Apple profile) keep naming the mail host for IMAP and SMTP, and name the domain's **webmail host** where they link to the webmail.
+* The **host names are not in the environment any more**. `MAIL_HOST`, `WEBMAIL_HOST` and `ADMIN_HOST` of `swarm.env` go away. Every domain has **two names that are entered when the domain is made**:
+  * its **mail host** (say `mail.capturer.io.vn`): **one name for everything people use**: the webmail, IMAP, POP3, SMTP submission, ManageSieve, CalDAV and CardDAV, the auto-setup (autoconfig, Autodiscover, the Apple profile). Not split in two (`mx.` and `mail.`): the name a person types into a mail program is the name of the webmail.
+  * its **admin host** (say `admin.capturer.io.vn`): the admin web of that domain.
+* All the names point at the one platform (the edge's addresses). The platform serves any number of domains, each under its own names, from one set of services.
+* **Every service chooses its TLS certificate by the name the client asked for (SNI)**, on **every port**, the STARTTLS ones (25, 143, 587, 110, 4190) included: a mail program that is given `mail.capturer.io.vn` gets a certificate for exactly that name, whatever the port.
+* `init` asks for the **first domain and its two names** and stores them in the database like any other domain. `swarm.env` keeps the infrastructure only: the nodes, the database, the object store, the filters, the edge kind and the allow-list for the platform's admin (`ADMIN_ALLOW`).
 
 ## 2. The model
 
-Migration `0060_domain_hosts.sql`: table `domain_hosts (domain_id PK references domains ON DELETE CASCADE, webmail_host text NULL, admin_host text NULL, webmail_state text, admin_state text, updated_at)`.
+Migration `0060_domain_hosts.sql`:
 
-* A host is a DNS name in lower case (the rules of `valid_host`), at most 253 characters; unique across the table (a partial unique index on each column, and a check that the two of one domain differ).
-* It is **never** one of the platform's own names (`MAIL_HOST`, `ADMIN_HOST`, `WEBMAIL_HOST`, the name servers): the admin service refuses it, and the edge would too.
-* `*_state` is `pending` (saved, the DNS does not point here yet), `dns_ok` (it does; the certificate is being ordered) or `ready` (the edge has a certificate for it). The edge's report sets it (section 5).
-* Grants: `rusty_admin` reads and writes the table; `rusty_webmail` reads it (section 6); the edge sync reads it through the admin service (section 5), not with a database role of its own.
+```
+domain_hosts (
+  domain_id   bigint PRIMARY KEY REFERENCES domains ON DELETE CASCADE,
+  mail_host   text NOT NULL UNIQUE,   -- lower case DNS name
+  admin_host  text NOT NULL UNIQUE,
+  mail_state  text NOT NULL DEFAULT 'pending',   -- pending | dns_ok | ready
+  admin_state text NOT NULL DEFAULT 'pending',
+  updated_at  bigint NOT NULL,
+  CHECK (mail_host <> admin_host)
+)
+```
 
-## 3. Admin API and page
+and `domains.platform boolean NOT NULL DEFAULT false` with a unique partial index: **exactly one domain is the platform's** (the first one `init` makes). Its admin host is the platform's admin web (section 7); its mail host is the server's identity (the EHLO name, the name of the PTR record).
 
-`PUT /api/v1/domains/{domain}/hosts` with `{"webmail_host": "...", "admin_host": "..."}` (an empty string removes one), `GET` returns them with their state. **Platform administrators only** at first: every host is a certificate order against
-the platform's edge, and the people who may claim names should be few (a later step may let a domain administrator set them, within a quota). The domain page of the admin web gets the two fields and, under each, the DNS record
-to publish and its check, like the records of the DNS page.
+* A name is valid by `valid_host`, at most 253 characters, lower case, unique across all domains (the unique indexes), and **never one of another domain's names**. The names that the DNS needs (the name servers of the hosted zones, `DNS_NAME_SERVERS`) stay in the environment: they are the platform's, not a domain's.
+* The states are set by the certificate service (section 5): `pending` (the DNS does not point here yet), `dns_ok` (it does; the certificate is being ordered), `ready` (there is a certificate).
+* **Upgrading** an installation made before this: `upgrade` reads the old `MAIL_HOST`, `WEBMAIL_HOST` and `ADMIN_HOST` **once**, makes the platform domain's row from them if no domain has one (the mail host is the old `WEBMAIL_HOST` if it had one, else `MAIL_HOST`), and then the variables are ignored (and the tool says so).
+
+## 3. Entering the names
+
+* The admin web: the form that makes a domain gets two fields, **Mail host** and **Admin host**, pre-filled with `mail.<domain>` and `admin.<domain>`. `PUT /api/v1/domains/{domain}/hosts` changes them later (a change is a new certificate order; the old names stop working at once). Platform administrators only, at first.
+* `rustyctl domain add example.org --mail-host mail.example.org --admin-host admin.example.org` (the two flags default the same way).
+* Under the fields the page shows **the records to publish** and their check (section 4).
 
 ## 4. DNS
 
-For each host the customer publishes a `CNAME` to the platform's mail host (or an `A`/`AAAA` at the edge's addresses). The DNS check engine (`rusty-core::dns_check`) gets the two records as a new kind, `Requirement::Required` for a host that
-is set, with the purpose "Your webmail address" / "Your admin address". The check compares addresses, so a CNAME or an A record passes alike (as the `autoconfig.` record does). A host whose check is not `Ok` is `pending`: **no certificate is ordered
-for it**, which keeps failed orders out of the authority's limits (the same rule as the wait before `init`, `docs/swarm-runbook.md`). The orders count against the customer's own registered domain, not the platform's.
+For each domain, besides MX, SPF, DKIM and DMARC (which now name **the domain's mail host**, not a platform name): the mail host and the admin host, each an `A`/`AAAA` at the edge's addresses or a `CNAME` to another name that is. The DNS check engine gets them as records the page lists, `Required` for a host that is set. The optional records (`autoconfig.<domain>`, `_autodiscover._tcp`, the SRV records for IMAP, submission over TLS and CalDAV/CardDAV) point at the domain's **mail host**. A host whose DNS does not check `Ok` stays `pending`: **no certificate is ordered for it**, which keeps failed orders out of the authority's limits.
 
-## 5. The edge
+## 5. Certificates
 
-The edge's configuration is generated by the Manager's tool (`rusty-swarm`), and the edge cannot reload itself from the database. So:
+* A new service role, **`acme`** (one task, Swarm service `acme`, its own database role `rusty_acme`): every minute it reads the hosts that are `pending` or `ready` and are due, checks the DNS, orders a certificate by **HTTP-01** (port 80 is already open and routed to the edge; the edge sends `/.well-known/acme-challenge/` of any host to this service), renews at 30 days from the end, and **stores the certificate and its key sealed with the platform's sealing key in the object store** (`certs/<host>.json`), and sets the state. One certificate per name (not per domain).
+* **The services read them.** Every mail service and the webmail, admin and DAV services load the certificates of all the hosts from the object store (a refresh every 60 seconds; a changed one is used by the next connection) into a **certificate resolver by SNI** (`rustls::server::ResolvesServerCert`) with the platform domain's mail host as the fallback for a client that sends no name. The sealing key is held by the services already (`[unsealing]`); a service that does not hold it cannot read a private key.
+* **The edge** (HAProxy) ends TLS for 443, 465, 993 and 995 with the same certificates: `rusty-swarm certs sync` (the timer exists) writes them to the edge's volume as a `crt-list` and sends the master process `SIGUSR2` (a seamless reload) when the set changed. With Prost the same set goes to its listeners (Prost reads `s3://` itself: the open question of section 10). The edge's ACME of today (`acme letsencrypt domains ...` in `haproxy.cfg`) is removed: one authority for certificates, the `acme` service.
 
-* The admin service answers `GET /internal/edge/hosts` on its backend address only: the hosts with `dns_ok` or `ready`, as JSON, bearer token from a Swarm secret (`edge_hosts_token`), never published at the edge.
-* `rusty-swarm hosts sync` (and a systemd timer every minute, like `certs install-timer`) reads that list, and **when it changed** writes the tenant part of the edge configuration and reloads the edge without dropping connections:
-  * **HAProxy** (the default): one `crt-store` entry with `acme letsencrypt domains` per host, a `.lst` file per kind (`webmail-hosts.lst`, `admin-hosts.lst`) and `use_backend be_webmail if { hdr(host),lower,field(1,:) -f ... }` / `be_admin` for the admin hosts (with `ADMIN_ALLOW`, section 7). The reload is the master process's `SIGUSR2` (a seamless reload), by `docker exec`.
-  * **Prost** (`EDGE=prost`, `prost-certd`): the same list becomes `listeners.tls.certificates` entries and routes, and the certd's domain list. Prost's reload story is the open question of section 9.
-* It reports back, `PUT /internal/edge/hosts/state` (same token), which hosts have a certificate: `ready`.
-* Port 80 is already open to the edge (the challenges and the autoconfig); nothing else changes in the firewall.
+## 6. The services and the names
 
-## 6. The webmail
+* The configuration loses `hostname` as the name of the server: **each connection says who it is by the name the client asked for** (the greeting of SMTP and IMAP, the EHLO of outgoing mail uses the mail host of the **sending domain**, PTR permitting).
+* The webmail's `public_origin` becomes **the set of the mail hosts** read from the database (a cache of 60 seconds): the Origin check (`guard_mutation`) accepts the name the request came in on if it is one of them, and the session cookie is `__Host-` (a session opened on one host is valid on that host alone). People sign in with their full address on any host (the host does not decide the account).
+* The admin web's `public_origin` is the set of the admin hosts in the same way.
+* The auto-setup answers (autoconfig, Autodiscover, the Apple profile, the DAV well-known redirects) name **the mail host of the domain of the address** asked about.
+* DAV and ManageSieve are on the mail host with the same certificate.
 
-`public_origin` is one name today (`[webmail] public_origin` and `extra_origins`). The origin check (`guard_mutation`, `pre_auth_guard`) learns a set that **the webmail reads from `domain_hosts`** (a cache of 60 seconds; a name that is not in it
-is refused as before). The session cookie is `__Host-`: a host-only cookie, so a session opened on one host is valid on that host alone. People sign in with their full address on any of the hosts (the host does not
-decide which account), as they do on the platform's.
+## 7. The admin web on a domain's admin host
 
-## 7. The admin web on a customer's admin host
+The same service answers on every admin host. **A session opened on a domain's admin host is limited to that domain's administrators** (the grants of `domain_admin_grants`); only the **platform domain's** admin host signs in the platform administrators and shows the platform pages (all domains, the monitor, the protocols); there, `ADMIN_ALLOW` applies as today. A domain's admin host is **open to the internet** behind the sign-in, the throttle and the second factor (the platform's allow-list does not suit customers). A platform page asked for on another host is a `403`.
 
-The same service answers on the host. What it shows is cut to the domain: **a session opened on a customer's admin host is limited to that domain's administrators** (the grants of `domain_admin_grants`); the platform pages and the
-platform administrators' sign-in are refused there (a `403`), so the customer's host never becomes a way to the platform's controls. The network allow-list (`ADMIN_ALLOW`) is the platform's: it does not suit customers, so a
-customer admin host is **open to the internet** and guarded by the sign-in, the throttle and the second factor. This is the part that needs the owner's agreement (section 9).
+## 8. The edge's rules
 
-## 8. Steps (each a pull request with tests)
+The edge no longer has a name in its configuration: a request for a host in the list goes to the webmail (the mail host, but `/dav/`, `/.well-known/caldav|carddav`, `/autodiscover/`, `/mail/config*` and `/.well-known/autoconfig/` go to their services as today) or to the admin web (the admin host); an unknown host is `421`. The list is the files of section 5 (`mail-hosts.lst`, `admin-hosts.lst`).
 
-1. Migration, store (`DomainHostsRepo`), grants and the matrix test; the admin API and the page; the DNS records and their check.
-2. The internal list and report endpoints, and `rusty-swarm hosts sync` for HAProxy (scenarios in `scripts/tests/swarm-stack.sh`).
-3. The webmail's origin set; the auto-setup answers name the webmail host.
-4. The admin web's scoping on a customer's admin host.
-5. Prost.
+## 9. Steps (each a pull request with tests; the installation keeps working after each one)
 
-## 9. For the owner to decide
+1. **Model and entry**: migration 0060, `DomainHostsRepo` and the grants and matrix test, the admin API and the form, `rustyctl domain add --mail-host/--admin-host`, the DNS records of section 4 and their check. The environment variables still work (the platform domain's row is made from them on upgrade).
+2. **The certificate store and the resolver**: the sealed certificates in the object store; the SNI resolver in the services (`rusty-svc`), with the fallback; the services read the host list.
+3. **The `acme` service**: DNS gate, HTTP-01, renewal, states; the edge routes `/.well-known/acme-challenge/` to it.
+4. **The edge**: the `crt-list`, the host lists, the seamless reload, `certs sync`; the edge's own ACME removed; the same for Prost.
+5. **The names in the answers**: the origins of the webmail and the admin web, the greeting and EHLO names, the auto-setup per domain; the admin web's scoping on a domain's admin host.
+6. **The end of the environment names**: `init` asks the first domain and its two names; `swarm.env` loses `MAIL_HOST`, `WEBMAIL_HOST` and `ADMIN_HOST` (`upgrade` makes the platform domain's row and says the variables are ignored); the wizard, the validation, the scenarios and the runbook follow.
 
-* **Who may set the hosts**: platform administrators only (proposed), or domain administrators too within a quota?
-* **Customer admin hosts and `ADMIN_ALLOW`**: open to the internet behind sign-in, throttle and second factor (proposed), or a per-domain allow-list the customer fills in?
-* **Prost**: HAProxy first (proposed; a seamless reload exists), Prost when its reload or API for a changing list is known?
+## 10. Open
+
+* **Prost**: it reads its certificates from `s3://` itself, but not a list that changes; the owner's Prost needs a reload or an API for a changing host list. HAProxy first; Prost when that is known.
+* **A domain's own admin host open to the internet** (section 7) is the owner's decision (taken 2026-12-02 by choosing "the admin too, per domain"); the second factor is **required** on a domain's admin host unless the platform administrator turns that off for the domain.
