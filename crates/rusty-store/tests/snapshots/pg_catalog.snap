@@ -1145,6 +1145,8 @@ TRIGGER blob_stores.blob_stores_notify_admin CREATE TRIGGER blob_stores_notify_a
 TRIGGER blobs.blobs_zero_since_ins CREATE TRIGGER blobs_zero_since_ins BEFORE INSERT ON blobs FOR EACH ROW EXECUTE FUNCTION rs_blobs_zero_since()
 TRIGGER blobs.blobs_zero_since_refcount CREATE TRIGGER blobs_zero_since_refcount BEFORE UPDATE OF refcount ON blobs FOR EACH ROW EXECUTE FUNCTION rs_blobs_zero_since()
 TRIGGER change_log.change_log_notify CREATE TRIGGER change_log_notify AFTER INSERT ON change_log REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION rs_notify_mailboxes()
+TRIGGER dav_objects.dav_objects_delete_guard CREATE TRIGGER dav_objects_delete_guard BEFORE DELETE ON dav_objects FOR EACH ROW EXECUTE FUNCTION rs_dav_actor_guard()
+TRIGGER dav_tombstones.dav_tombstones_guard CREATE TRIGGER dav_tombstones_guard BEFORE INSERT OR UPDATE ON dav_tombstones FOR EACH ROW EXECUTE FUNCTION rs_dav_actor_guard()
 TRIGGER domain_dkim_keys.domain_dkim_keys_immutable CREATE TRIGGER domain_dkim_keys_immutable BEFORE UPDATE ON domain_dkim_keys FOR EACH ROW EXECUTE FUNCTION rs_dkim_keys_immutable()
 TRIGGER domain_dkim_keys.domain_dkim_keys_notify_admin CREATE TRIGGER domain_dkim_keys_notify_admin AFTER INSERT OR DELETE OR UPDATE ON domain_dkim_keys FOR EACH ROW EXECUTE FUNCTION rs_notify_admin('dns', 'domain_id')
 TRIGGER domain_dns_state.domain_dns_state_notify_admin CREATE TRIGGER domain_dns_state_notify_admin AFTER INSERT OR DELETE OR UPDATE ON domain_dns_state FOR EACH ROW EXECUTE FUNCTION rs_notify_admin('dns', 'domain_id')
@@ -1292,6 +1294,30 @@ BEGIN
     END IF;
   ELSE
     NEW.zero_since := NULL;
+  END IF;
+  RETURN NEW;
+END;
+$function$
+FUNCTION rs_dav_actor_guard
+CREATE OR REPLACE FUNCTION public.rs_dav_actor_guard()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+DECLARE
+  actor text := current_setting('rusty.actor', true);
+  coll bigint;
+  owner bigint;
+BEGIN
+  IF current_user = 'rusty_webmail' THEN
+    coll := CASE TG_OP WHEN 'DELETE' THEN OLD.collection_id ELSE NEW.collection_id END;
+    SELECT c.account_id INTO owner FROM dav_collections c WHERE c.id = coll;
+    IF actor IS NULL OR actor !~ '^[0-9]{1,18}$' OR owner IS NULL OR actor::bigint <> owner
+       OR NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = owner AND a.status = 'active') THEN
+      RAISE EXCEPTION 'a delete is the owner''s to make' USING ERRCODE = 'RS002';
+    END IF;
+  END IF;
+  IF TG_OP = 'DELETE' THEN
+    RETURN OLD;
   END IF;
   RETURN NEW;
 END;

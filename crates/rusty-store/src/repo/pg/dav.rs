@@ -186,25 +186,11 @@ impl DavRepo for PgRepo {
     }
 
     async fn delete(&self, collection: i64, name: &str, pre: &Precondition) -> Result<DeleteResult> {
-        let mut tx = self.store.pool().begin().await.map_err(map_db_error)?;
-        if sqlx::query_scalar::<_, i64>(r(sql::LOCK)).bind(collection).fetch_optional(&mut *tx).await.map_err(map_db_error)?.is_none() {
-            return Ok(DeleteResult::NotFound);
-        }
-        let current: Option<String> = sqlx::query_scalar(r(sql::ETAG_OF)).bind(collection).bind(name).fetch_optional(&mut *tx).await.map_err(map_db_error)?;
-        let Some(current) = current else { return Ok(DeleteResult::NotFound) };
-        if let Precondition::Etag(e) = pre {
-            if *e != current {
-                return Ok(DeleteResult::PreconditionFailed);
-            }
-        }
-        if matches!(pre, Precondition::Absent) {
-            return Ok(DeleteResult::PreconditionFailed);
-        }
-        let revision: i64 = sqlx::query_scalar(r(sql::BUMP)).bind(collection).fetch_one(&mut *tx).await.map_err(map_db_error)?;
-        sqlx::query(r(sql::DELETE_OBJECT)).bind(collection).bind(name).execute(&mut *tx).await.map_err(map_db_error)?;
-        sqlx::query(r(sql::TOMBSTONE)).bind(collection).bind(name).bind(revision).execute(&mut *tx).await.map_err(map_db_error)?;
-        tx.commit().await.map_err(map_db_error)?;
-        Ok(DeleteResult::Deleted { revision })
+        self.delete_for(None, collection, name, pre).await
+    }
+
+    async fn delete_as(&self, actor: AccountId, collection: i64, name: &str, pre: &Precondition) -> Result<DeleteResult> {
+        self.delete_for(Some(actor), collection, name, pre).await
     }
 
     async fn changes_since(&self, collection: i64, since: i64, limit: i64) -> Result<Option<Changes>> {
@@ -242,4 +228,33 @@ impl DavRepo for PgRepo {
         let n: i64 = sqlx::query_scalar(r(sql::PURGE)).bind(TOMBSTONE_KEEP_SECS).fetch_one(self.store.pool()).await.map_err(map_db_error)?;
         Ok(u64::try_from(n).unwrap_or(0))
     }
+}
+
+impl PgRepo {
+    /// The delete of an object, in one transaction; with `actor` the transaction says whose delete it is (`rusty.actor`, read by the guard of migration 0061).
+    async fn delete_for(&self, actor: Option<AccountId>, collection: i64, name: &str, pre: &Precondition) -> Result<DeleteResult> {
+        let mut tx = self.store.pool().begin().await.map_err(map_db_error)?;
+        if let Some(a) = actor {
+            sqlx::query(r(sql::ACTOR)).bind(a.0.to_string()).execute(&mut *tx).await.map_err(map_db_error)?;
+        }
+        if sqlx::query_scalar::<_, i64>(r(sql::LOCK)).bind(collection).fetch_optional(&mut *tx).await.map_err(map_db_error)?.is_none() {
+            return Ok(DeleteResult::NotFound);
+        }
+        let current: Option<String> = sqlx::query_scalar(r(sql::ETAG_OF)).bind(collection).bind(name).fetch_optional(&mut *tx).await.map_err(map_db_error)?;
+        let Some(current) = current else { return Ok(DeleteResult::NotFound) };
+        if let Precondition::Etag(e) = pre {
+            if *e != current {
+                return Ok(DeleteResult::PreconditionFailed);
+            }
+        }
+        if matches!(pre, Precondition::Absent) {
+            return Ok(DeleteResult::PreconditionFailed);
+        }
+        let revision: i64 = sqlx::query_scalar(r(sql::BUMP)).bind(collection).fetch_one(&mut *tx).await.map_err(map_db_error)?;
+        sqlx::query(r(sql::DELETE_OBJECT)).bind(collection).bind(name).execute(&mut *tx).await.map_err(map_db_error)?;
+        sqlx::query(r(sql::TOMBSTONE)).bind(collection).bind(name).bind(revision).execute(&mut *tx).await.map_err(map_db_error)?;
+        tx.commit().await.map_err(map_db_error)?;
+        Ok(DeleteResult::Deleted { revision })
+    }
+
 }

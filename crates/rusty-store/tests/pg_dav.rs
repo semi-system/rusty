@@ -196,3 +196,67 @@ async fn the_collector_drops_old_tombstones_logged_in_as_its_own_role_and_the_da
     assert_eq!(collector.repos().dav.purge_tombstones().await.unwrap(), 1);
     assert!(dav.changes_since(cal, 1, 10).await.unwrap().is_none());
 }
+
+#[tokio::test]
+async fn the_webmail_may_delete_only_what_the_person_it_acts_for_owns_and_the_database_says_so() {
+    let Some(url) = pg_admin_url() else { return };
+    let db = PgTestDb::create_with_roles(&url).await;
+    let operator = Store::open(StoreConfig::postgres(db.role_url("rusty_app"))).await.unwrap();
+    let webmail = Store::open(StoreConfig::postgres(db.role_url("rusty_webmail"))).await.unwrap();
+    let alice = account(&operator, "alice@one.test").await;
+    let bob = account(&operator, "bob@one.test").await;
+    let op = operator.repos().dav.clone();
+    op.ensure_defaults(alice).await.unwrap();
+    op.ensure_defaults(bob).await.unwrap();
+    let cal_a = op.collection(alice, "calendar", "default").await.unwrap().unwrap().id;
+    for n in ["a.ics", "b.ics", "c.ics", "d.ics"] {
+        assert!(matches!(op.put(cal_a, &event(n, n, None, None), &DavPrecondition::None).await.unwrap(), DavPutResult::Created { .. }));
+    }
+    let wm = webmail.repos().dav.clone();
+
+    // The webmail's role has the privilege, and the database asks it WHO it deletes for: the plain delete names nobody and is refused.
+    assert!(wm.delete(cal_a, "a.ics", &DavPrecondition::None).await.is_err(), "a delete that names no owner is refused");
+    // Another account is not the owner.
+    assert!(wm.delete_as(bob, cal_a, "a.ics", &DavPrecondition::None).await.is_err(), "bob does not own alice's calendar");
+    assert!(op.object(cal_a, "a.ics").await.unwrap().is_some(), "nothing was deleted");
+    // The owner may, and the delete leaves its tombstone (a phone learns the object is gone).
+    assert!(matches!(wm.delete_as(alice, cal_a, "a.ics", &DavPrecondition::None).await.unwrap(), DavDeleteResult::Deleted { .. }));
+    assert!(op.object(cal_a, "a.ics").await.unwrap().is_none());
+    let changes = op.changes_since(cal_a, 0, 100).await.unwrap().unwrap();
+    assert!(changes.deleted.iter().any(|n| n == "a.ics"), "{changes:?}");
+    // A missing object and a failed condition are what they were.
+    assert!(matches!(wm.delete_as(alice, cal_a, "nope.ics", &DavPrecondition::None).await.unwrap(), DavDeleteResult::NotFound));
+    assert!(matches!(wm.delete_as(alice, cal_a, "b.ics", &DavPrecondition::Etag("\"x\"".into())).await.unwrap(), DavDeleteResult::PreconditionFailed));
+
+    // Raw statements, as the role could send them: no actor, a wrong actor, a tombstone made out of thin air.
+    let admin = sqlx::PgPool::connect(&db.role_url("rusty_webmail")).await.unwrap();
+    let del = |actor: Option<String>| {
+        let admin = admin.clone();
+        async move {
+            let mut tx = admin.begin().await.unwrap();
+            if let Some(a) = actor {
+                sqlx::query("SELECT set_config('rusty.actor', $1, true)").bind(a).execute(&mut *tx).await.unwrap();
+            }
+            let r = sqlx::query("DELETE FROM dav_objects WHERE collection_id = $1 AND name = 'c.ics'").bind(cal_a).execute(&mut *tx).await;
+            r.map(|x| x.rows_affected())
+        }
+    };
+    assert!(del(None).await.is_err(), "no actor");
+    assert!(del(Some(bob.0.to_string())).await.is_err(), "another actor");
+    assert!(del(Some("not a number".into())).await.is_err(), "an actor that is not an account id");
+    assert!(del(Some(format!("{} ", alice.0))).await.is_err(), "an actor with anything else in it");
+    assert_eq!(del(Some(alice.0.to_string())).await.unwrap(), 1, "the owner");
+    let mut tx = admin.begin().await.unwrap();
+    let forged = sqlx::query("INSERT INTO dav_tombstones (collection_id, name, revision, deleted_at) VALUES ($1, 'd.ics', 99, 1)").bind(cal_a).execute(&mut *tx).await;
+    assert!(forged.is_err(), "a tombstone for what was not deleted is refused too");
+    drop(tx);
+
+    // A disabled account's objects are not deleted for it by the webmail.
+    operator.repos().directory.set_status(alice, rusty_store::repo::AccountStatus::Disabled).await.unwrap();
+    assert!(wm.delete_as(alice, cal_a, "d.ics", &DavPrecondition::None).await.is_err(), "the account is disabled");
+    assert!(op.object(cal_a, "d.ics").await.unwrap().is_some());
+    admin.close().await;
+    // The DAV service (which has checked the password of the person itself) is not asked to name an actor: its delete is the one it was.
+    let dav_service = Store::open(StoreConfig::postgres(db.role_url("rusty_dav"))).await.unwrap();
+    assert!(matches!(dav_service.repos().dav.delete(cal_a, "d.ics", &DavPrecondition::None).await.unwrap(), DavDeleteResult::Deleted { .. }));
+}
