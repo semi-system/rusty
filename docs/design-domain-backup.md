@@ -17,7 +17,7 @@ On the domain's page, a panel **Backup** (off, with the words of the decision ab
 | Field | Rule |
 |---|---|
 | **Turn on** | off by default; turning it on needs the fields below to be valid and a **connection check** to have passed |
-| **S3 endpoint, region, bucket, prefix, path style** | the endpoint is checked like the one of a blob store (`https`, or `http` only to a name in the stack; no address of a private network: the same policy as `crates/rusty-s3/src/policy.rs`) |
+| **S3 endpoint, region, bucket, prefix, path style** | the endpoint is checked like the one of a blob store (`https` and a public host: the policy of `rusty_core::storage_policy::validate_tenant_s3`) |
 | **Access key and secret key** | sealed (section 4); never shown again, only replaced |
 | **How often** | every day, every 3 days, every week, every 2 weeks, every month; and **at which hour (UTC)** it starts (default 03) |
 | **Copies to keep** | 1 to 30, default 2 |
@@ -46,7 +46,7 @@ Migration `domain_backups`:
 
 * `domain_backups(domain_id PK references domains ON DELETE CASCADE, enabled bool NOT NULL DEFAULT false, endpoint, region, bucket, prefix, path_style, interval_hours, start_hour, keep, next_run_at, running_since, last_state, last_word, created_at, updated_at)`: the non-secret part.
 * `domain_backup_runs(id, domain_id, started_at, finished_at, state, word, accounts, messages, bytes)`: the history (the last 20 per domain are kept; the collector removes the rest).
-* **The keys are sealed secrets** (`docs/sealed-secrets.md`; owner kind `domainbackup`, purposes `access-key` and `secret-key`), written by the admin service, which cannot read them back, and opened only by the service that runs the backup, as the keys of a tenant's blob store are.
+* **The keys are sealed secrets** (`docs/sealed-secrets.md`; owner kind `domain`, so they go with the domain; purposes `backup-access-key` and `backup-secret-key`), written by the admin service, which cannot read them back, and opened only by the service that runs the backup, as the keys of a tenant's blob store are.
 * **The admin web never reads mail** (the rule of `docs/design-mailbox-transfers.md`): it asks (the table), and the service that holds the mailboxes does the work.
 
 ## 5. Who does it

@@ -548,3 +548,38 @@ export interface DomainHosts {
   mail: DomainHost | null;
   admin: DomainHost | null;
 }
+
+export interface DomainBackupSettings {
+  endpoint: string;
+  region: string;
+  bucket: string;
+  prefix: string;
+  path_style: boolean;
+  interval_hours: number;
+  start_hour: number;
+  keep: number;
+}
+
+export interface DomainBackupRun {
+  started_at: number;
+  finished_at: number | null;
+  state: string;
+  word: string;
+  accounts: number;
+  messages: number;
+  bytes: number;
+}
+
+export interface DomainBackup {
+  configured: boolean;
+  enabled: boolean;
+  settings: DomainBackupSettings | null;
+  access_key_set: boolean;
+  secret_key_set: boolean;
+  check_status: string;
+  checked_at: number | null;
+  next_run_at: number | null;
+  last_state: string;
+  last_word: string;
+  runs: DomainBackupRun[];
+}

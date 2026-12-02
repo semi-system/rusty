@@ -104,6 +104,7 @@ pub async fn start(cfg: &StartupConfig, store: &Store, shutdown: CancellationTok
         dns: rusty_store::DnsStore::with_repo(repos.dns.clone()),
         dns_zone: repos.dns_zone.clone(),
         hosts: repos.hosts.clone(),
+        domain_backups: repos.domain_backups.clone(),
         relays: rusty_store::RelayStore::with_repo(repos.relay.clone()),
         blob_stores: rusty_store::BlobStoreAdmin::with_repo(repos.blob_stores.clone()),
         pools: rusty_store::BlobPoolAdmin::with_repos(repos.blob_stores.clone(), repos.blob_pool.clone()),
@@ -162,6 +163,7 @@ pub async fn start(cfg: &StartupConfig, store: &Store, shutdown: CancellationTok
     let router = crate::outbound::routes(app.clone(), router);
     let router = crate::dns::routes(app.clone(), router);
     let router = crate::hosts::routes(app.clone(), router);
+    let router = crate::backup::routes(app.clone(), router);
     let router = crate::admins::routes(app.clone(), router);
     let router = crate::live::routes(app.clone(), router);
     let router = crate::protocols::routes(app.clone(), router);
