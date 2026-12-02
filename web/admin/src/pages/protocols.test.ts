@@ -27,9 +27,11 @@ describe('protocols', () => {
     );
     render(App, { app: new State(s.client) });
     const table = await screen.findByRole('table', { name: t('protocols.title') });
-    expect(within(table).getByText(t('protocols.on'))).toBeTruthy();
-    await fireEvent.click(within(table).getByRole('button', { name: t('protocols.turnOff') }));
-    expect(await within(table).findByText(t('protocols.off'))).toBeTruthy();
+    const pop3 = within(table).getByRole('row', { name: new RegExp(t('protocols.pop3').slice(0, 4)) });
+    expect(within(pop3).getByText(t('protocols.on'))).toBeTruthy();
+    expect(within(table).getAllByText(t('protocols.on')).length).toBe(2);
+    await fireEvent.click(within(pop3).getByRole('button', { name: t('protocols.turnOff') }));
+    expect(await within(pop3).findByText(t('protocols.off'))).toBeTruthy();
     expect(s.last('PUT /api/v1/protocols')?.body).toEqual({ protocol: 'pop3', enabled: false });
   });
 
