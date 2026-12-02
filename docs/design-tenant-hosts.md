@@ -1,6 +1,6 @@
 # Host names per domain: one mail host and one admin host, entered when a domain is made
 
-Status: **design v2, decided by the owner** (2026-12-02), replacing the first version (2026-11-25). Built in the steps of section 9; nothing of it is built yet except where a step says so.
+Status: **design v2, decided by the owner** (2026-12-02; the setup in the web UI, section 8a, added the same day), replacing the first version (2026-11-25). Built in the steps of section 9; nothing of it is built yet except where a step says so.
 
 ## 1. The decision
 
@@ -9,7 +9,7 @@ Status: **design v2, decided by the owner** (2026-12-02), replacing the first ve
   * its **admin host** (say `admin.capturer.io.vn`): the admin web of that domain.
 * All the names point at the one platform (the edge's addresses). The platform serves any number of domains, each under its own names, from one set of services.
 * **Every service chooses its TLS certificate by the name the client asked for (SNI)**, on **every port**, the STARTTLS ones (25, 143, 587, 110, 4190) included: a mail program that is given `mail.capturer.io.vn` gets a certificate for exactly that name, whatever the port.
-* `init` asks for the **first domain and its two names** and stores them in the database like any other domain. `swarm.env` keeps the infrastructure only: the nodes, the database, the object store, the filters, the edge kind and the allow-list for the platform's admin (`ADMIN_ALLOW`).
+* **Setup is done in the web UI, all of it** (section 8a): `init` asks **no name and no setting about the platform**. `swarm.env` keeps the infrastructure only: the nodes, the database, the object store, the filters, the edge kind and the allow-list for the setup and the platform's admin (`ADMIN_ALLOW`). The **first domain and its two names**, the first administrator and the contact address for the certificate authority are entered on the **setup page** of the admin web and stored in the database like any other domain and setting.
 
 ## 2. The model
 
@@ -66,6 +66,18 @@ The same service answers on every admin host. **A session opened on a domain's a
 
 The edge no longer has a name in its configuration: a request for a host in the list goes to the webmail (the mail host, but `/dav/`, `/.well-known/caldav|carddav`, `/autodiscover/`, `/mail/config*` and `/.well-known/autoconfig/` go to their services as today) or to the admin web (the admin host); an unknown host is `421`. The list is the files of section 5 (`mail-hosts.lst`, `admin-hosts.lst`).
 
+## 8a. Setup in the web UI
+
+Nothing about the platform's names is asked on the command line. A new installation starts with **no domain, no host name and no administrator**, and the person who installs it finishes in a browser:
+
+1. **The setup page keeps its token** (`docs/design-admin-web.md` 14.3): the admin service prints one random token to its standard output once; `rusty-swarm init` shows it at the end (it reads the line from the service's log) so nobody has to look for it. The page is guarded exactly as before: 5 wrong tokens per address and 20 in all per hour, gone for good once an administrator exists.
+2. **The page asks for everything in one form**: the token; the e-mail and password of the first platform administrator; the **first domain** (say `hainth.edu.vn`) with its **mail host** and **admin host** (pre-filled `mail.<domain>` and `admin.<domain>`; this domain is the platform's, section 2); the **contact address** for the certificate authority (it was `CONTACT` in the environment); and the DNS check of the two names, shown on the page so the person sees what to publish.
+3. **Reaching it before any name exists.** There is no host name to ask a certificate for yet, so **until the first domain is saved the edge answers every host name with a self-signed fallback certificate** (a browser warns once; the page says so) and serves only the setup page, **only from the networks of `ADMIN_ALLOW`** (the allow-list stays in the environment for exactly this reason: it is the one thing that says who may open the setup). The token is the second lock.
+4. **Saving it** makes the first administrator and the first domain with its two names in one transaction, and the setup page is gone. The `acme` service (section 5) orders the two certificates as soon as the DNS points here; until the certificates are ready the platform's admin host is reachable through the fallback certificate from the allow-listed networks, so the person can watch the states change on the domain's page.
+5. **Everything else** that was typed at the command line becomes a page of the admin web as well (the platform settings page): the contact address, and the settings that exist already (the protocols, the plans, the relays, the blob stores) stay where they are. The environment keeps what a container needs to start: the database and the object store.
+
+The risks to know: the fallback certificate is not a trust anchor (a person who can intercept the connection of the setup could read the token; the allow-list and the short window limit that), and the setup page can be reached by name only after the DNS was changed, never by a name this platform does not know.
+
 ## 9. Steps (each a pull request with tests; the installation keeps working after each one)
 
 1. **Model and entry**: migration 0060, `DomainHostsRepo` and the grants and matrix test, the admin API and the form, `rustyctl domain add --mail-host/--admin-host`, the DNS records of section 4 and their check. The environment variables still work (the platform domain's row is made from them on upgrade).
@@ -73,7 +85,7 @@ The edge no longer has a name in its configuration: a request for a host in the 
 3. **The `acme` service**: DNS gate, HTTP-01, renewal, states; the edge routes `/.well-known/acme-challenge/` to it.
 4. **The edge**: the `crt-list`, the host lists, the seamless reload, `certs sync`; the edge's own ACME removed; the same for Prost.
 5. **The names in the answers**: the origins of the webmail and the admin web, the greeting and EHLO names, the auto-setup per domain; the admin web's scoping on a domain's admin host.
-6. **The end of the environment names**: `init` asks the first domain and its two names; `swarm.env` loses `MAIL_HOST`, `WEBMAIL_HOST` and `ADMIN_HOST` (`upgrade` makes the platform domain's row and says the variables are ignored); the wizard, the validation, the scenarios and the runbook follow.
+6. **Setup in the web UI and the end of the environment names**: the setup page of section 8a; `init` stops asking for names and for the contact address; `swarm.env` loses `MAIL_HOST`, `WEBMAIL_HOST`, `ADMIN_HOST` and `CONTACT` (`upgrade` makes the platform domain's row and the setting from them once and says the variables are ignored); the wizard, the validation, the scenarios and the runbook follow.
 
 ## 10. Open
 
