@@ -70,3 +70,26 @@ async fn each_name_is_answered_with_its_own_certificate_and_a_new_one_is_used_wi
     assert!(handshake(addr, &two_der, "mail.two.test").await, "the second name now gets its own certificate");
     assert!(handshake(addr, &one_der, "mail.one.test").await, "and the first still does");
 }
+
+#[tokio::test]
+async fn a_provider_with_host_certificates_keeps_its_own_for_every_other_name() {
+    let (base, base_der) = host_cert("mail.one.test");
+    let (two, two_der) = host_cert("mail.two.test");
+    let own = Arc::new(SniCertResolver::new());
+    own.replace(vec![base], Some("mail.one.test"));
+    let before = TlsProvider::from_resolver(own).unwrap();
+    let hosts = Arc::new(SniCertResolver::new());
+    let after = before.with_host_certs(hosts.clone()).unwrap();
+    let addr = serve(after).await;
+
+    // Nothing in the set of hosts yet: exactly as before.
+    assert!(handshake(addr, &base_der, "mail.one.test").await);
+    assert!(!handshake(addr, &two_der, "mail.two.test").await);
+    // A host gets its own certificate once it is in the set, and the others still get the provider's own.
+    hosts.replace(vec![two], None);
+    assert!(handshake(addr, &two_der, "mail.two.test").await);
+    assert!(handshake(addr, &base_der, "mail.one.test").await);
+    // Removed again: back to what it was.
+    hosts.replace(vec![], None);
+    assert!(!handshake(addr, &two_der, "mail.two.test").await);
+}

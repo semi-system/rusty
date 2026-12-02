@@ -2426,6 +2426,7 @@ dependencies = [
  "bytes",
  "hex",
  "hmac",
+ "rcgen",
  "rustls",
  "rustls-native-certs",
  "rustls-pki-types",

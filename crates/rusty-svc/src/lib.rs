@@ -63,7 +63,7 @@ pub use secret::{FileSecretSource, SecretSource, MAX_SECRET_BYTES};
 pub use service::{run_services, ListenerService, Service};
 pub use throttle::{throttle_keys, AttemptPermit, AuthThrottle, Clock, RateLimiter, SystemClock, Verdict};
 pub use valkey_throttle::ValkeyThrottle;
-pub use sni::{CertSource, HostCert, Refreshed, SniCertResolver};
+pub use sni::{CertRefreshService, CertSource, HostCert, LayeredCertResolver, Refreshed, SniCertResolver, CERT_REFRESH};
 pub use tls::{
     certified_key, parse_cert_chain, parse_private_key, CertResolver, FileCertResolver, StaticCertResolver,
     TlsProvider, MAX_CERT_CHAIN,

@@ -101,6 +101,11 @@ impl SniCertResolver {
         Ok(self.replace(certs, fallback_host))
     }
 
+    /// The certificate held for exactly this name, if any (no fallback).
+    pub fn exact(&self, name: &str) -> Option<Arc<CertifiedKey>> {
+        self.set.read().unwrap_or_else(|e| e.into_inner()).by_host.get(&key_of(name)).cloned()
+    }
+
     /// How many hosts have a certificate.
     pub fn len(&self) -> usize {
         self.set.read().map_or(0, |s| s.by_host.len())
@@ -115,6 +120,73 @@ impl CertResolver for SniCertResolver {
     fn resolve(&self, sni: Option<&str>) -> Option<Arc<CertifiedKey>> {
         let set = self.set.read().unwrap_or_else(|e| e.into_inner());
         sni.and_then(|n| set.by_host.get(&key_of(n))).or(set.fallback.as_ref()).cloned()
+    }
+}
+
+/// The certificate held for the name the client asked for, and for any other (or no) name what the service had before: the resolver of its own configuration. A service with no certificate of
+/// a host in the set behaves exactly as it did.
+#[derive(Debug)]
+pub struct LayeredCertResolver {
+    hosts: Arc<SniCertResolver>,
+    base: Arc<dyn CertResolver>,
+}
+
+impl LayeredCertResolver {
+    pub fn new(hosts: Arc<SniCertResolver>, base: Arc<dyn CertResolver>) -> LayeredCertResolver {
+        LayeredCertResolver { hosts, base }
+    }
+}
+
+impl CertResolver for LayeredCertResolver {
+    fn resolve(&self, sni: Option<&str>) -> Option<Arc<CertifiedKey>> {
+        sni.and_then(|n| self.hosts.exact(n)).or_else(|| self.base.resolve(sni))
+    }
+
+    fn reload(&self) -> Result<()> {
+        self.base.reload()
+    }
+}
+
+/// How often the certificates are read again: a changed one is used by the next connection after it.
+pub const CERT_REFRESH: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Keeps a [`SniCertResolver`] current from a [`CertSource`]: once at the start, then every [`CERT_REFRESH`]. A source that cannot be read leaves the set as it is and is tried again.
+pub struct CertRefreshService {
+    resolver: Arc<SniCertResolver>,
+    source: Arc<dyn CertSource>,
+    fallback_host: Option<String>,
+    every: std::time::Duration,
+}
+
+impl CertRefreshService {
+    pub fn new(resolver: Arc<SniCertResolver>, source: Arc<dyn CertSource>, fallback_host: Option<String>) -> CertRefreshService {
+        CertRefreshService { resolver, source, fallback_host, every: CERT_REFRESH }
+    }
+
+    pub fn with_interval(mut self, every: std::time::Duration) -> CertRefreshService {
+        self.every = every;
+        self
+    }
+}
+
+#[async_trait]
+impl crate::service::Service for CertRefreshService {
+    fn name(&self) -> &'static str {
+        "cert-refresh"
+    }
+
+    async fn run(self: Box<Self>, _ctx: crate::context::Context, shutdown: tokio_util::sync::CancellationToken) -> Result<()> {
+        loop {
+            match self.resolver.refresh(&*self.source, self.fallback_host.as_deref()).await {
+                Ok(r) if !r.refused.is_empty() => tracing::warn!(hosts = r.hosts, refused = r.refused.len(), "some certificates were refused; the ones that worked stay"),
+                Ok(r) => tracing::debug!(hosts = r.hosts, "certificates refreshed"),
+                Err(e) => tracing::warn!(error = %e, "the certificates could not be read; the set stands"),
+            }
+            tokio::select! {
+                () = shutdown.cancelled() => return Ok(()),
+                () = tokio::time::sleep(self.every) => {}
+            }
+        }
     }
 }
 
