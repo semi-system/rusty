@@ -25,6 +25,8 @@ declare -A SECRET_NAME=() CONFIG_NAME=()
 . "$HERE/profiles.sh"
 # shellcheck source=edge-prost.sh
 . "$HERE/edge-prost.sh"
+# shellcheck source=backup-s3.sh
+. "$HERE/backup-s3.sh"
 # shellcheck source=monitoring.sh
 . "$HERE/monitoring.sh"
 
@@ -764,10 +766,11 @@ cmd_verify_stack() {
 # A dump of the database with the login that stays yours (pg_dump -Fc, from a container on a node: the same road the services take) and the sealing key. The S3 bucket is not in it: it is yours
 # (or, with the default RustFS, the volume `s3data` on the node labelled s3=true): copy it the way you copy any bucket.
 # shellcheck disable=SC2120 # called without a directory by upgrade
-cmd_backup() { # [DIR] [--with-keys] [--with-blobs] [--keep N] | verify [FILE] | install-timer
+cmd_backup() { # [DIR] [--with-keys] [--with-blobs] [--keep N] | verify [FILE] | install-timer | fetch [TIME-STAMP|latest]
   case "${1:-}" in
     verify) shift; cmd_backup_verify "$@"; return ;;
     install-timer) shift; cmd_backup_install_timer; return ;;
+    fetch) shift; cmd_backup_fetch "$@"; return ;;
   esac
   local dir out="$STATE_DIR/backups" keys=0 blobs=0 keep="${BACKUP_KEEP:-0}"
   while [ $# -gt 0 ]; do case "$1" in --with-keys) keys=1; shift ;; --with-blobs) blobs=1; shift ;; --keep) keep="${2:?--keep needs a number}"; shift 2 ;; *) out="$1"; shift ;; esac; done
@@ -787,7 +790,13 @@ cmd_backup() { # [DIR] [--with-keys] [--with-blobs] [--keep N] | verify [FILE] |
       || { rm -rf "$dir"; die "backup: the copy of the RustFS volume failed"; }
     [ -s "$dir/blobs.tar.gz" ] || { rm -rf "$dir"; die "backup: the copy of the RustFS volume is empty"; }
   fi
-  record_backup_run backup true "$(wc -c < "$dir/rusty.dump")" "$([ "$blobs" = 1 ] && echo "with the mail of the RustFS volume" || echo "database only")"
+  # The copy off the machine (BACKUP_S3_BUCKET): encrypted here, put on the bucket, the MANIFEST last. A failure leaves the local backup in place and makes this command fail, so that the nightly timer's unit fails and the alert fires.
+  local s3rc=0 where="local only"
+  if backup_s3_on; then
+    backup_s3_check
+    if backup_s3_upload "$dir"; then where="also on s3://$BACKUP_S3_BUCKET"; else s3rc=1; where="local only: the copy to S3 FAILED"; fi
+  fi
+  record_backup_run backup true "$(wc -c < "$dir/rusty.dump")" "$([ "$blobs" = 1 ] && echo "with the mail of the RustFS volume" || echo "database only"), $where"
   if [ "$blobs" = 1 ]; then echo "backup: $dir ($(wc -c < "$dir/rusty.dump") bytes of database,$(wc -c < "$dir/blobs.tar.gz") bytes of mail)."
   else echo "backup: $dir ($(wc -c < "$dir/rusty.dump") bytes of database). The S3 bucket is not in it (add --with-blobs for the RustFS of the stack)."; fi
   # Keep the newest N (only directories this tool made: a timestamp as the name).
@@ -800,6 +809,7 @@ cmd_backup() { # [DIR] [--with-keys] [--with-blobs] [--keep N] | verify [FILE] |
       [ "$n" -le "$keep" ] || { old="${d##*/}"; rm -rf "${out:?}/$old"; echo "backup: removed the old backup $old"; }
     done
   fi
+  [ "$s3rc" = 0 ] || die "backup: the backup is made here ($dir), but its copy to S3 failed: look at the message above"
   if [ "$keys" = 0 ]; then echo "backup: the sealing key ($STATE_DIR/keys/unseal.key) is NOT in it, on purpose: keep a copy of it somewhere else (without it the tenants' stored credentials cannot be read), or add --with-keys. The key of the second factor of the webmail ($STATE_DIR/keys/webmail_totp.key) is in the same directory: without it, people who turned the second factor on cannot sign in." >&2; fi
 }
 
