@@ -17,15 +17,16 @@ Migration `0060_domain_hosts.sql`:
 
 ```
 domain_hosts (
-  domain_id   bigint PRIMARY KEY REFERENCES domains ON DELETE CASCADE,
-  mail_host   text NOT NULL UNIQUE,   -- lower case DNS name
-  admin_host  text NOT NULL UNIQUE,
-  mail_state  text NOT NULL DEFAULT 'pending',   -- pending | dns_ok | ready
-  admin_state text NOT NULL DEFAULT 'pending',
-  updated_at  bigint NOT NULL,
-  CHECK (mail_host <> admin_host)
+  host       text PRIMARY KEY,           -- lower case DNS name, at least two labels: a name is ONE domain's in ONE role
+  domain_id  bigint NOT NULL REFERENCES domains ON DELETE CASCADE,
+  kind       text NOT NULL,              -- mail | admin
+  state      text NOT NULL DEFAULT 'pending',   -- pending | dns_ok | ready
+  created_at bigint NOT NULL, updated_at bigint NOT NULL,
+  UNIQUE (domain_id, kind)               -- one mail host and one admin host per domain
 )
 ```
+
+A host is a row of its own (built in step 1a, `HostsRepo`): a changed name starts again as `pending`, an unchanged one keeps its state; the table refuses what is not a host name.
 
 and `domains.platform boolean NOT NULL DEFAULT false` with a unique partial index: **exactly one domain is the platform's** (the first one `init` makes). Its admin host is the platform's admin web (section 7); its mail host is the server's identity (the EHLO name, the name of the PTR record).
 
