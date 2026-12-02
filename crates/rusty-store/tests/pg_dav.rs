@@ -260,3 +260,30 @@ async fn the_webmail_may_delete_only_what_the_person_it_acts_for_owns_and_the_da
     let dav_service = Store::open(StoreConfig::postgres(db.role_url("rusty_dav"))).await.unwrap();
     assert!(matches!(dav_service.repos().dav.delete(cal_a, "d.ics", &DavPrecondition::None).await.unwrap(), DavDeleteResult::Deleted { .. }));
 }
+
+#[tokio::test]
+async fn whatever_deletes_an_object_the_database_raises_the_count_and_leaves_the_tombstone_once_and_a_cascade_leaves_none() {
+    let Some(url) = pg_admin_url() else { return };
+    let db = PgTestDb::create_with_roles(&url).await;
+    let operator = Store::open(StoreConfig::postgres(db.role_url("rusty_app"))).await.unwrap();
+    let alice = account(&operator, "alice@one.test").await;
+    let op = operator.repos().dav.clone();
+    op.ensure_defaults(alice).await.unwrap();
+    let cal = op.collection(alice, "calendar", "default").await.unwrap().unwrap();
+    for n in ["a.ics", "b.ics"] {
+        op.put(cal.id, &event(n, n, None, None), &DavPrecondition::None).await.unwrap();
+    }
+    let before = op.collection(alice, "calendar", "default").await.unwrap().unwrap().revision;
+    // A delete of any role is one step of the count, and the tombstone carries that count.
+    let DavDeleteResult::Deleted { revision } = op.delete(cal.id, "a.ics", &DavPrecondition::None).await.unwrap() else { panic!("deleted") };
+    assert_eq!(revision, before + 1, "one step, not two");
+    assert_eq!(op.collection(alice, "calendar", "default").await.unwrap().unwrap().revision, revision);
+    let changes = op.changes_since(cal.id, before, 100).await.unwrap().unwrap();
+    assert_eq!(changes.deleted, ["a.ics"]);
+    // The object written again drops its tombstone, as it did.
+    op.put(cal.id, &event("a.ics", "a.ics", None, None), &DavPrecondition::None).await.unwrap();
+    assert!(op.changes_since(cal.id, before, 100).await.unwrap().unwrap().deleted.is_empty());
+    // Removing the whole collection deletes its objects by cascade: no error, no tombstone left behind for a collection that is gone.
+    assert!(op.delete_collection(alice, "calendar", "default").await.unwrap());
+    assert!(op.collection(alice, "calendar", "default").await.unwrap().is_none());
+}

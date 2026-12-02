@@ -250,9 +250,9 @@ impl PgRepo {
         if matches!(pre, Precondition::Absent) {
             return Ok(DeleteResult::PreconditionFailed);
         }
-        let revision: i64 = sqlx::query_scalar(r(sql::BUMP)).bind(collection).fetch_one(&mut *tx).await.map_err(map_db_error)?;
+        // The database raises the change count and leaves the tombstone itself (the trigger of migration 0061); here the delete is one statement, and the new count is read back.
         sqlx::query(r(sql::DELETE_OBJECT)).bind(collection).bind(name).execute(&mut *tx).await.map_err(map_db_error)?;
-        sqlx::query(r(sql::TOMBSTONE)).bind(collection).bind(name).bind(revision).execute(&mut *tx).await.map_err(map_db_error)?;
+        let revision: i64 = sqlx::query_scalar(r(sql::REVISION_OF)).bind(collection).fetch_one(&mut *tx).await.map_err(map_db_error)?;
         tx.commit().await.map_err(map_db_error)?;
         Ok(DeleteResult::Deleted { revision })
     }

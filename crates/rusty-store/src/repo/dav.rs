@@ -166,9 +166,9 @@ pub(crate) mod sql {
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, rs_now()) ON CONFLICT (collection_id, name) DO UPDATE SET uid = EXCLUDED.uid, etag = EXCLUDED.etag, body = EXCLUDED.body, size = EXCLUDED.size, \
         component = EXCLUDED.component, starts_at = EXCLUDED.starts_at, ends_at = EXCLUDED.ends_at, recurring = EXCLUDED.recurring, revision = EXCLUDED.revision, updated_at = EXCLUDED.updated_at";
     pub const DROP_TOMBSTONE: &str = "DELETE FROM dav_tombstones WHERE collection_id = $1 AND name = $2";
+    pub const REVISION_OF: &str = "SELECT revision FROM dav_collections WHERE id = $1";
     pub const ACTOR: &str = "SELECT set_config('rusty.actor', $1, true)";
     pub const DELETE_OBJECT: &str = "DELETE FROM dav_objects WHERE collection_id = $1 AND name = $2";
-    pub const TOMBSTONE: &str = "INSERT INTO dav_tombstones (collection_id, name, revision, deleted_at) VALUES ($1, $2, $3, rs_now()) ON CONFLICT (collection_id, name) DO UPDATE SET revision = EXCLUDED.revision, deleted_at = EXCLUDED.deleted_at";
     pub const REVISION_AND_FLOOR: &str = "SELECT revision, tombstone_floor FROM dav_collections WHERE id = $1";
     pub const CHANGED: &str = "SELECT name, etag, revision FROM dav_objects WHERE collection_id = $1 AND revision > $2 ORDER BY revision, name LIMIT $3";
     pub const DELETED: &str = "SELECT name FROM dav_tombstones WHERE collection_id = $1 AND revision > $2 AND revision <= $3 ORDER BY revision, name";
