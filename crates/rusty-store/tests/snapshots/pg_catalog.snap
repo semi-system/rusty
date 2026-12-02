@@ -130,6 +130,33 @@ COLUMN dkim_retirements.selector text nullable=NO identity=NO/ collation=C defau
 COLUMN dkim_retirements.retire_at bigint nullable=NO identity=NO/ collation= default=
 COLUMN domain_aliases.name text nullable=NO identity=NO/ collation=C default=
 COLUMN domain_aliases.domain_id bigint nullable=NO identity=NO/ collation= default=
+COLUMN domain_backup_runs.id bigint nullable=NO identity=YES/ALWAYS collation= default=
+COLUMN domain_backup_runs.domain_id bigint nullable=NO identity=NO/ collation= default=
+COLUMN domain_backup_runs.started_at bigint nullable=NO identity=NO/ collation= default=
+COLUMN domain_backup_runs.finished_at bigint nullable=YES identity=NO/ collation= default=
+COLUMN domain_backup_runs.state text nullable=NO identity=NO/ collation=C default='running'::text
+COLUMN domain_backup_runs.word text nullable=NO identity=NO/ collation=C default=''::text
+COLUMN domain_backup_runs.accounts integer nullable=NO identity=NO/ collation= default=0
+COLUMN domain_backup_runs.messages bigint nullable=NO identity=NO/ collation= default=0
+COLUMN domain_backup_runs.bytes bigint nullable=NO identity=NO/ collation= default=0
+COLUMN domain_backups.domain_id bigint nullable=NO identity=NO/ collation= default=
+COLUMN domain_backups.enabled boolean nullable=NO identity=NO/ collation= default=false
+COLUMN domain_backups.endpoint text nullable=NO identity=NO/ collation=C default=
+COLUMN domain_backups.region text nullable=NO identity=NO/ collation=C default=
+COLUMN domain_backups.bucket text nullable=NO identity=NO/ collation=C default=
+COLUMN domain_backups.prefix text nullable=NO identity=NO/ collation=C default=''::text
+COLUMN domain_backups.path_style boolean nullable=NO identity=NO/ collation= default=false
+COLUMN domain_backups.interval_hours integer nullable=NO identity=NO/ collation= default=168
+COLUMN domain_backups.start_hour integer nullable=NO identity=NO/ collation= default=3
+COLUMN domain_backups.keep integer nullable=NO identity=NO/ collation= default=2
+COLUMN domain_backups.check_status text nullable=NO identity=NO/ collation=C default='unchecked'::text
+COLUMN domain_backups.checked_at bigint nullable=YES identity=NO/ collation= default=
+COLUMN domain_backups.next_run_at bigint nullable=YES identity=NO/ collation= default=
+COLUMN domain_backups.running_since bigint nullable=YES identity=NO/ collation= default=
+COLUMN domain_backups.last_state text nullable=NO identity=NO/ collation=C default='never'::text
+COLUMN domain_backups.last_word text nullable=NO identity=NO/ collation=C default=''::text
+COLUMN domain_backups.created_at bigint nullable=NO identity=NO/ collation= default=
+COLUMN domain_backups.updated_at bigint nullable=NO identity=NO/ collation= default=
 COLUMN domain_dkim_keys.domain_id bigint nullable=NO identity=NO/ collation= default=
 COLUMN domain_dkim_keys.selector text nullable=NO identity=NO/ collation=C default=
 COLUMN domain_dkim_keys.algorithm text nullable=NO identity=NO/ collation=C default=
@@ -596,6 +623,46 @@ CONSTRAINT domain_aliases.domain_aliases_domain_id_not_null NOT NULL domain_id
 CONSTRAINT domain_aliases.domain_aliases_name_not_null NOT NULL name
 CONSTRAINT domain_aliases.domain_aliases_name_valid CHECK (length(name) >= 1 AND length(name) <= 253 AND name = lower(name))
 CONSTRAINT domain_aliases.domain_aliases_pkey PRIMARY KEY (name)
+CONSTRAINT domain_backup_runs.domain_backup_runs_accounts_not_null NOT NULL accounts
+CONSTRAINT domain_backup_runs.domain_backup_runs_bytes_not_null NOT NULL bytes
+CONSTRAINT domain_backup_runs.domain_backup_runs_domain_id_fkey FOREIGN KEY (domain_id) REFERENCES domains(id) ON DELETE CASCADE
+CONSTRAINT domain_backup_runs.domain_backup_runs_domain_id_not_null NOT NULL domain_id
+CONSTRAINT domain_backup_runs.domain_backup_runs_id_not_null NOT NULL id
+CONSTRAINT domain_backup_runs.domain_backup_runs_messages_not_null NOT NULL messages
+CONSTRAINT domain_backup_runs.domain_backup_runs_pkey PRIMARY KEY (id)
+CONSTRAINT domain_backup_runs.domain_backup_runs_started_at_not_null NOT NULL started_at
+CONSTRAINT domain_backup_runs.domain_backup_runs_state_not_null NOT NULL state
+CONSTRAINT domain_backup_runs.domain_backup_runs_state_valid CHECK (state = ANY (ARRAY['running'::text, 'ok'::text, 'failed'::text]))
+CONSTRAINT domain_backup_runs.domain_backup_runs_word_not_null NOT NULL word
+CONSTRAINT domain_backup_runs.domain_backup_runs_word_valid CHECK (length(word) <= 32)
+CONSTRAINT domain_backups.domain_backups_bucket_not_null NOT NULL bucket
+CONSTRAINT domain_backups.domain_backups_bucket_valid CHECK (length(bucket) >= 3 AND length(bucket) <= 63)
+CONSTRAINT domain_backups.domain_backups_check_status_not_null NOT NULL check_status
+CONSTRAINT domain_backups.domain_backups_check_valid CHECK (check_status ~ '^[a-z0-9-]{1,32}$'::text)
+CONSTRAINT domain_backups.domain_backups_created_at_not_null NOT NULL created_at
+CONSTRAINT domain_backups.domain_backups_domain_id_fkey FOREIGN KEY (domain_id) REFERENCES domains(id) ON DELETE CASCADE
+CONSTRAINT domain_backups.domain_backups_domain_id_not_null NOT NULL domain_id
+CONSTRAINT domain_backups.domain_backups_enabled_checked CHECK (NOT enabled OR check_status = 'ok'::text)
+CONSTRAINT domain_backups.domain_backups_enabled_not_null NOT NULL enabled
+CONSTRAINT domain_backups.domain_backups_endpoint_not_null NOT NULL endpoint
+CONSTRAINT domain_backups.domain_backups_endpoint_valid CHECK (length(endpoint) >= 9 AND length(endpoint) <= 300 AND endpoint ~~ 'https://%'::text)
+CONSTRAINT domain_backups.domain_backups_hour_valid CHECK (start_hour >= 0 AND start_hour <= 23)
+CONSTRAINT domain_backups.domain_backups_interval_hours_not_null NOT NULL interval_hours
+CONSTRAINT domain_backups.domain_backups_interval_valid CHECK (interval_hours = ANY (ARRAY[24, 72, 168, 336, 720]))
+CONSTRAINT domain_backups.domain_backups_keep_not_null NOT NULL keep
+CONSTRAINT domain_backups.domain_backups_keep_valid CHECK (keep >= 1 AND keep <= 30)
+CONSTRAINT domain_backups.domain_backups_last_state_not_null NOT NULL last_state
+CONSTRAINT domain_backups.domain_backups_last_word_not_null NOT NULL last_word
+CONSTRAINT domain_backups.domain_backups_path_style_not_null NOT NULL path_style
+CONSTRAINT domain_backups.domain_backups_pkey PRIMARY KEY (domain_id)
+CONSTRAINT domain_backups.domain_backups_prefix_not_null NOT NULL prefix
+CONSTRAINT domain_backups.domain_backups_prefix_valid CHECK (length(prefix) <= 256)
+CONSTRAINT domain_backups.domain_backups_region_not_null NOT NULL region
+CONSTRAINT domain_backups.domain_backups_region_valid CHECK (region ~ '^[a-z0-9-]{1,32}$'::text)
+CONSTRAINT domain_backups.domain_backups_start_hour_not_null NOT NULL start_hour
+CONSTRAINT domain_backups.domain_backups_state_valid CHECK (last_state = ANY (ARRAY['never'::text, 'ok'::text, 'failed'::text]))
+CONSTRAINT domain_backups.domain_backups_updated_at_not_null NOT NULL updated_at
+CONSTRAINT domain_backups.domain_backups_word_valid CHECK (length(last_word) <= 32)
 CONSTRAINT domain_dkim_keys.domain_dkim_keys_algorithm_not_null NOT NULL algorithm
 CONSTRAINT domain_dkim_keys.domain_dkim_keys_algorithm_valid CHECK (algorithm = ANY (ARRAY['rsa'::text, 'ed25519'::text]))
 CONSTRAINT domain_dkim_keys.domain_dkim_keys_created_at_not_null NOT NULL created_at
@@ -1051,6 +1118,9 @@ INDEX dkim_retirements.dkim_retirements_at CREATE INDEX dkim_retirements_at ON p
 INDEX dkim_retirements.dkim_retirements_pkey CREATE UNIQUE INDEX dkim_retirements_pkey ON public.dkim_retirements USING btree (domain_id, selector)
 INDEX domain_aliases.domain_aliases_domain CREATE INDEX domain_aliases_domain ON public.domain_aliases USING btree (domain_id)
 INDEX domain_aliases.domain_aliases_pkey CREATE UNIQUE INDEX domain_aliases_pkey ON public.domain_aliases USING btree (name)
+INDEX domain_backup_runs.domain_backup_runs_by_domain CREATE INDEX domain_backup_runs_by_domain ON public.domain_backup_runs USING btree (domain_id, id DESC)
+INDEX domain_backup_runs.domain_backup_runs_pkey CREATE UNIQUE INDEX domain_backup_runs_pkey ON public.domain_backup_runs USING btree (id)
+INDEX domain_backups.domain_backups_pkey CREATE UNIQUE INDEX domain_backups_pkey ON public.domain_backups USING btree (domain_id)
 INDEX domain_dkim_keys.domain_dkim_keys_pkey CREATE UNIQUE INDEX domain_dkim_keys_pkey ON public.domain_dkim_keys USING btree (domain_id, selector)
 INDEX domain_dns_config.domain_dns_config_pkey CREATE UNIQUE INDEX domain_dns_config_pkey ON public.domain_dns_config USING btree (domain_id)
 INDEX domain_dns_event.domain_dns_event_by_domain CREATE INDEX domain_dns_event_by_domain ON public.domain_dns_event USING btree (domain_id, id)
