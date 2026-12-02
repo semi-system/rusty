@@ -92,7 +92,9 @@ async fn a_due_backup_runs_once_says_so_and_runs_again_when_asked_and_a_missing_
     let b = repo.get(domain).await.unwrap().unwrap();
     assert_eq!((b.last_state.as_str(), b.running_since), ("ok", None));
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
-    assert!(b.next_run_at.unwrap() > now + 12 * 3600, "the next one is a day on, at the start hour: {:?}", b.next_run_at);
+    // A day on, at the start hour (03:00 UTC): the same hour of the next day, whatever time of day the test runs.
+    let expected = (now / 86_400) * 86_400 + 3 * 3600 + 86_400;
+    assert!(b.next_run_at.is_some_and(|n| n == expected || n == expected - 86_400), "the next one is a day on, at the start hour: {:?} (now {now})", b.next_run_at);
     let keys: Vec<String> = c.list("", None).await.unwrap().entries.into_iter().map(|e| e.key).collect();
     assert!(keys.iter().any(|k| k.ends_with("/MANIFEST")) && keys.iter().any(|k| k.ends_with("/mail/alice.mbox")) && keys.iter().any(|k| k.ends_with("/accounts.json")), "{keys:?}");
     assert_eq!(service.run_due(&ctx_on).await.unwrap(), 0, "not due again until its time");
