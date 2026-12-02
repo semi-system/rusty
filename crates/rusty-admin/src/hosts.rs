@@ -58,11 +58,9 @@ fn platform_names(app: &AdminApp) -> Vec<String> {
     v
 }
 
-/// A name as it may be saved: trimmed and lower-cased, two labels or more, valid characters, not an address.
+/// A name as it may be saved (the rule is in `rusty_core`, shared with `rustyctl`).
 pub(crate) fn clean_host(raw: &str) -> Option<String> {
-    let h = raw.trim().to_ascii_lowercase();
-    let ok = h.len() <= 253 && !h.ends_with('.') && h.contains('.') && h.parse::<std::net::IpAddr>().is_err() && rusty_core::config::valid_hostname(&h);
-    ok.then_some(h)
+    rusty_core::config::clean_domain_host(raw)
 }
 
 /// What one request asks for, checked: `(kind, Some(host) | None for remove)` pairs, or the refusal.

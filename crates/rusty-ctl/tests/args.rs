@@ -13,7 +13,7 @@ fn cmd(args: &[&str]) -> Command {
 
 #[test]
 fn domain_commands() {
-    assert_eq!(cmd(&["domain", "add", "example.com"]), Command::DomainAdd { name: "example.com".into() });
+    assert_eq!(cmd(&["domain", "add", "example.com"]), Command::DomainAdd { name: "example.com".into(), mail_host: None, admin_host: None });
     assert_eq!(cmd(&["domain", "list"]), Command::DomainList);
     assert_eq!(cmd(&["domain", "disable", "example.com"]), Command::DomainDisable { name: "example.com".into() });
     assert_eq!(cmd(&["domain", "enable", "example.com"]), Command::DomainEnable { name: "example.com".into() });
@@ -361,4 +361,26 @@ fn the_pool_commands_parse_their_settings_and_refuse_options_that_belong_to_othe
     assert!(p(&["storage", "backend", "set", "example.org", "a", "--state", "gone"]).is_err());
     assert!(p(&["storage", "backend", "remove", "example.org", "a", "--state", "active"]).is_err(), "--state is for set");
     assert!(matches!(cmd(&["storage", "backend", "remove", "example.org", "a"]), Command::StorageBackendRemove { .. }));
+}
+
+#[test]
+fn domain_add_takes_the_two_host_names_cleaned_and_refuses_them_elsewhere() {
+    assert_eq!(
+        cmd(&["domain", "add", "example.com", "--mail-host", " Mail.Example.COM ", "--admin-host", "admin.example.com"]),
+        Command::DomainAdd { name: "example.com".into(), mail_host: Some("mail.example.com".into()), admin_host: Some("admin.example.com".into()) }
+    );
+    assert_eq!(
+        cmd(&["domain", "add", "example.com", "--admin-host", "admin.example.com"]),
+        Command::DomainAdd { name: "example.com".into(), mail_host: None, admin_host: Some("admin.example.com".into()) }
+    );
+    for bad in [
+        &["domain", "add", "example.com", "--mail-host", "nodots"][..],
+        &["domain", "add", "example.com", "--mail-host", "192.0.2.1"],
+        &["domain", "add", "example.com", "--admin-host", "a b.example.com"],
+        &["domain", "add", "example.com", "--mail-host", "x.example.com", "--admin-host", "X.example.com"],
+        &["domain", "add", "example.com", "--mail-host"],
+        &["domain", "list", "--mail-host", "mail.example.com"],
+    ] {
+        assert!(p(bad).is_err(), "{bad:?}");
+    }
 }
