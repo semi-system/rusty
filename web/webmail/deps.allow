@@ -110,7 +110,7 @@ cacheable@2.5.0
 caniuse-lite@1.0.30001827
 chai@6.3.0
 convert-source-map@2.0.0
-cross-spawn@7.0.6
+cross-spawn@7.1.2
 csstype@3.2.4
 data-urls@8.0.0
 debug@4.4.3
