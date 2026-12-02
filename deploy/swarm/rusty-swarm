@@ -16,7 +16,7 @@
 #   ./rusty-swarm [--env FILE] cluster verify    nodes Ready and Active, and a throw-away overlay with one task per node: the tasks list each other, reach each other
 #                                                (an encrypted overlay when the inventory says ENCRYPTED=1)
 #   ./rusty-swarm [--env FILE] logs SERVICE [LINES]   the log of a service (for example admin: the setup token of the first start); verify: the greeting of ports 25, 587 and 143 through the edge
-#   ./rusty-swarm [--env FILE] backup [DIR] [--with-keys] [--with-blobs] [--keep N] | backup verify [FILE] | backup install-timer | restore FILE | upgrade [--no-backup]   a dump of the database (the sealing key only with --with-keys); the way back (a restore); a new release: backup, secrets, configs, migration, rolling update
+#   ./rusty-swarm [--env FILE] backup [DIR] [--with-keys] [--with-blobs] [--keep N] | backup verify [FILE] | backup fetch [TIME-STAMP|latest] | backup install-timer | restore FILE | upgrade [--no-backup]   a dump of the database (the sealing key only with --with-keys); the way back (a restore); a new release: backup, secrets, configs, migration, rolling update
 #   ./rusty-swarm [--env FILE] certs sync | certs install-timer   with TLS_MODE=acme: the edge's certificate to the mail services (rolling update when it is new) and a systemd timer that does it every six hours
 #   ./rusty-swarm [--env FILE] edge status     EDGE=prost or prost-pilot: what Prost says (prostctl status) and, with prost-certd, whether each certificate is ready (EDGE and CERT_S3 are in swarm.env.example)
 #   ./rusty-swarm [--env FILE] prune    remove the old secrets and configs that no service uses, and none a rollback would go back to (upgrade does it at the end)
@@ -49,6 +49,7 @@ NODES=(); ENCRYPTED=0; MIN_DOCKER_MAJOR=25
 DB_HOST=""; DB_PORT=5432; DB_NAME=rusty; DB_ADMIN_USER=""; DB_ADMIN_PASSWORD_FILE=""; DB_CA=""; DB_TLS=1; DB_HOSTADDR=""; STATE_DIR="$HOME/.rusty-swarm"
 MAIL_HOST=""; ADMIN_HOST=""; WEBMAIL_HOST=""; CONTACT=""; ADMIN_ALLOW=""
 DAV=0
+BACKUP_S3_ENDPOINT=""; BACKUP_S3_REGION=us-east-1; BACKUP_S3_BUCKET=""; BACKUP_S3_ACCESS_KEY=""; BACKUP_S3_SECRET_KEY_FILE=""; BACKUP_S3_PREFIX="rusty/"; BACKUP_S3_KEEP=""; BACKUP_ENCRYPT_KEY_FILE=""
 DNS_NAME_SERVERS=""; DNS_HOSTMASTER=""
 S3_ENDPOINT=""; S3_REGION=us-east-1; S3_BUCKET=rusty-mail; S3_ACCESS_KEY=""; S3_SECRET_KEY_FILE=""
 if [ ! -r "$ENV_FILE" ]; then
