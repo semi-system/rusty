@@ -5,6 +5,7 @@
 //! * `PUT .../backup`: the S3 (obeying `rusty_core::storage_policy`: https, a public host, S3-valid names), the interval, the hour (UTC) and the copies to keep. The two keys are sealed and only ever overwritten; they are
 //!   required the first time and optional after (both or neither). A change of the S3 or of the keys clears the check and turns the backup off.
 //! * `POST .../backup/check`: asks for a test; the service that holds the unsealing key and the mailboxes does it and the result shows in `GET`.
+//! * `POST .../backup/run`: asks for a backup now (`400 invalid` unless it is on); the service that holds the mailboxes starts it at its next look.
 //! * `POST .../backup/switch` with `{"enabled": true|false}`: `400 invalid` when turning on without a passed check, `404` when nothing is set.
 //!
 //! A deployment without `[sealing]` answers `503 unavailable` where a secret would be sealed.
@@ -285,6 +286,37 @@ async fn backup_switch(app: &AdminApp, req: Request) -> Response {
     }
 }
 
+async fn backup_run(app: &AdminApp, req: Request) -> Response {
+    let (_, p) = match app.require(&req, true).await {
+        Ok(x) => x,
+        Err(r) => return r,
+    };
+    if let Err(r) = no_query(&req) {
+        return r;
+    }
+    let s = match services(app) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let dom = match scoped_domain(app, &p, req.param("d").unwrap_or_default()).await {
+        Ok(d) => d,
+        Err(r) => return r,
+    };
+    let row = match s.domain_backups.get(dom.id).await {
+        Ok(Some(b)) => b,
+        Ok(None) => return err(404, "not_found"),
+        Err(e) => return fail(&e),
+    };
+    // Only a backup that is on is run.
+    if !row.enabled {
+        return err(400, "invalid");
+    }
+    match s.domain_backups.request_run(dom.id, None).await {
+        Ok(_) => json(200, &serde_json::json!({ "queued": true })),
+        Err(e) => fail(&e),
+    }
+}
+
 macro_rules! route {
     ($router:expr, $app:expr, $method:expr, $path:expr, |$a:ident, $r:ident| $call:expr) => {{
         let app = $app.clone();
@@ -299,5 +331,6 @@ pub fn routes(app: Arc<AdminApp>, router: Router) -> Router {
     let router = route!(router, app, Method::Get, "/api/v1/domains/{d}/backup", |a, r| backup_get(&a, r).await);
     let router = route!(router, app, Method::Put, "/api/v1/domains/{d}/backup", |a, r| backup_put(&a, r).await);
     let router = route!(router, app, Method::Post, "/api/v1/domains/{d}/backup/check", |a, r| backup_check(&a, r).await);
+    let router = route!(router, app, Method::Post, "/api/v1/domains/{d}/backup/run", |a, r| backup_run(&a, r).await);
     route!(router, app, Method::Post, "/api/v1/domains/{d}/backup/switch", |a, r| backup_switch(&a, r).await)
 }

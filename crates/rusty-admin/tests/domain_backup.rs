@@ -77,6 +77,17 @@ async fn a_domain_administrator_sets_the_backup_of_their_domain_and_it_is_off_un
     let off = boss.post("/api/v1/domains/one.test/backup/switch", json!({ "enabled": false })).await;
     assert_eq!((off.json()["enabled"].as_bool(), off.json()["next_run_at"].is_null()), (Some(false), true));
 
+    // Back up now: only when it is on.
+    let before = boss.post_empty("/api/v1/domains/one.test/backup/run").await;
+    assert_eq!(before.status, 400, "it is off: {}", before.body);
+    r.store.repos().domain_backups.record_check(dom.id, "ok", None).await.unwrap();
+    boss.post("/api/v1/domains/one.test/backup/switch", json!({ "enabled": true })).await;
+    let run = boss.post_empty("/api/v1/domains/one.test/backup/run").await;
+    assert_eq!(run.status, 200, "{}", run.body);
+    conforms(&run.json(), "Queued");
+    assert!(r.store.repos().domain_backups.get(dom.id).await.unwrap().unwrap().run_requested_at.is_some());
+    boss.post("/api/v1/domains/one.test/backup/switch", json!({ "enabled": false })).await;
+
     // Another domain is out of the scope of this administrator: the same 404 as a missing one.
     assert_eq!(boss.get("/api/v1/domains/two.test/backup").await.status, 404);
     assert_eq!(boss.mutate("PUT", "/api/v1/domains/two.test/backup", Some(body())).await.status, 404);

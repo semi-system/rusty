@@ -92,6 +92,12 @@
       notice = t('backup.checkQueued');
     });
 
+  const runNow = (): Promise<void> =>
+    guarded(async () => {
+      await app.client.runDomainBackup(name);
+      notice = t('backup.runQueued');
+    });
+
   const turn = (enabled: boolean): Promise<void> =>
     guarded(async () => {
       show(await app.client.switchDomainBackup(name, enabled));
@@ -142,6 +148,7 @@
           <div class="form-actions">
             <button type="button" onclick={check} disabled={busy}>{t('backup.check')}</button>
             {#if backup.enabled}
+              <button type="button" onclick={runNow} disabled={busy}>{t('backup.runNow')}</button>
               <button type="button" class="secondary" onclick={() => turn(false)} disabled={busy}>{t('backup.turnOff')}</button>
             {:else}
               <button type="button" class="primary" onclick={() => turn(true)} disabled={busy || !checked}>{t('backup.turnOn')}</button>

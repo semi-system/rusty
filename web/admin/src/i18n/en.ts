@@ -603,6 +603,8 @@ export const en = {
   'backup.run.running': 'Running',
   'backup.check': 'Test the connection',
   'backup.checkQueued': 'The test was queued. Reload in a moment to see the result.',
+  'backup.runNow': 'Back up now',
+  'backup.runQueued': 'A backup was requested. It starts within a minute; reload to follow it.',
   'backup.turnOn': 'Turn on',
   'backup.turnOff': 'Turn off',
   'backup.turnedOn': 'The backup is on.',

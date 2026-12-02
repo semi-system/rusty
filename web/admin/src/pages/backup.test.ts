@@ -49,6 +49,7 @@ describe('backup of a domain', () => {
         'GET /api/v1/domains/one.test/backup': ok(passed),
         'POST /api/v1/domains/one.test/backup/check': ok({ queued: true }),
         'POST /api/v1/domains/one.test/backup/switch': ok({ ...passed, enabled: true, next_run_at: 1700100000 }),
+        'POST /api/v1/domains/one.test/backup/run': ok({ queued: true }),
       }),
     );
     render(App, { app: new State(s.client) });
@@ -59,6 +60,9 @@ describe('backup of a domain', () => {
     expect(s.last('POST /api/v1/domains/one.test/backup/switch')?.body).toEqual({ enabled: true });
     expect(s.last('POST /api/v1/domains/one.test/backup/switch')?.headers['X-CSRF-Token']).toBe(TENANT.csrf);
     expect(screen.getByRole('button', { name: t('backup.turnOff') })).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: t('backup.runNow') }));
+    expect(await screen.findByText(t('backup.runQueued'))).toBeTruthy();
+    expect(s.last('POST /api/v1/domains/one.test/backup/run')).toBeTruthy();
   });
 
   it('saves the schedule without sending keys that were not entered, and sends both when they are', async () => {

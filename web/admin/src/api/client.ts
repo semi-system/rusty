@@ -230,6 +230,10 @@ export class Client {
     await this.call('POST', `/api/v1/domains/${seg(domain)}/backup/check`);
   }
 
+  async runDomainBackup(domain: string): Promise<void> {
+    await this.call('POST', `/api/v1/domains/${seg(domain)}/backup/run`);
+  }
+
   switchDomainBackup(domain: string, enabled: boolean): Promise<DomainBackup> {
     return this.call('POST', `/api/v1/domains/${seg(domain)}/backup/switch`, { enabled });
   }
