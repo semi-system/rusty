@@ -103,10 +103,16 @@ async fn the_certificate_uploaded_for_a_host_name_goes_when_the_name_goes_or_cha
     hosts.set(two, "mail", "mail.two.test", None).await.unwrap();
     put("mail.one.test").await;
     put("mail.two.test").await;
+    // The host records where its certificate came from and when it ends, and is ready; the same name set again keeps that, another name starts again.
+    assert!(hosts.set_certificate("mail.one.test", "uploaded", Some(2_208_988_800), None).await.unwrap());
+    assert!(!hosts.set_certificate("nobody.test", "uploaded", None, None).await.unwrap());
+    assert!(hosts.set_certificate("mail.one.test", "sideways", None, None).await.is_err(), "the table knows the sources");
+    let h = hosts.set(one, "mail", "mail.one.test", None).await.unwrap();
+    assert_eq!((h.cert_source.as_str(), h.cert_not_after, h.state.as_str()), ("uploaded", Some(2_208_988_800), "ready"));
     // The same name set again changes nothing; another name for the host takes its certificate away.
-    hosts.set(one, "mail", "mail.one.test", None).await.unwrap();
     assert!(has("mail.one.test").await);
-    hosts.set(one, "mail", "webmail.one.test", None).await.unwrap();
+    let renamed = hosts.set(one, "mail", "webmail.one.test", None).await.unwrap();
+    assert_eq!((renamed.cert_source.as_str(), renamed.cert_not_after, renamed.state.as_str()), ("none", None, "pending"));
     assert!(!has("mail.one.test").await, "the name is not this domain's any more: its certificate goes");
     assert!(has("mail.two.test").await, "another host keeps its own");
     // Removing the host, and deleting the domain, do the same.

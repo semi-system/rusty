@@ -26,5 +26,10 @@ CREATE TRIGGER domain_hosts_hostcert_cleanup
   AFTER DELETE OR UPDATE OF host ON domain_hosts
   FOR EACH ROW EXECUTE FUNCTION rs_hostcert_cleanup();
 
--- Additive: a binary of the previous schema never reads the trigger.
+-- Where the certificate of a host comes from, and when it ends: none (yet), uploaded by a person (the acme service leaves it alone and nothing renews it), or acme (ordered and renewed by the service).
+ALTER TABLE domain_hosts
+  ADD COLUMN cert_source text COLLATE "C" NOT NULL DEFAULT 'none' CONSTRAINT domain_hosts_cert_source_valid CHECK (cert_source IN ('none', 'uploaded', 'acme')),
+  ADD COLUMN cert_not_after bigint;
+
+-- Additive: a binary of the previous schema never reads the trigger or the new columns.
 INSERT INTO schema_compat (version, min_binary) VALUES (63, 62);

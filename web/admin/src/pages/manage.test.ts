@@ -318,7 +318,7 @@ describe('dns', () => {
 
   it('lets the platform set the two host names of a domain and shows where each stands; a domain administrator only reads them', async () => {
     const none = { mail: null, admin: null };
-    const set = { mail: { host: 'mail.example.org', state: 'pending' }, admin: { host: 'admin.example.org', state: 'ready' } };
+    const set = { mail: { host: 'mail.example.org', state: 'pending', cert_source: 'none', cert_not_after: null }, admin: { host: 'admin.example.org', state: 'ready', cert_source: 'none', cert_not_after: null } };
     const s = await open('/domains/example.org/dns', PLATFORM, {
       'GET /api/v1/domains/example.org/dns': ok({ records: [R({})], warnings: [] }),
       'GET /api/v1/domains/example.org/hosts': ok(none),
@@ -337,7 +337,7 @@ describe('dns', () => {
   it('shows a domain administrator the host names without a form to change them', async () => {
     await open('/domains/example.org/dns', TENANT, {
       'GET /api/v1/domains/example.org/dns': ok({ records: [R({})], warnings: [] }),
-      'GET /api/v1/domains/example.org/hosts': ok({ mail: { host: 'mail.example.org', state: 'ready' }, admin: null }),
+      'GET /api/v1/domains/example.org/hosts': ok({ mail: { host: 'mail.example.org', state: 'ready', cert_source: 'none', cert_not_after: null }, admin: null }),
     });
     expect(await screen.findByText('mail.example.org')).toBeTruthy();
     expect(screen.getByText(t('hosts.none'))).toBeTruthy();
