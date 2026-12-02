@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod adapter;
+pub mod responder;
 pub mod service;
 
 pub use adapter::{Account, Challenges, Issued};
