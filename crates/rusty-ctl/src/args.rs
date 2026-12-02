@@ -41,6 +41,8 @@ pub enum Command {
     DomainDns { name: String },
     /// `domain check`: those records against what DNS publishes, recorded as drift state. Needs the live resolver.
     DomainCheck { name: String },
+    /// `domain restore <dir>`: put a backup of a domain (the folder of one backup, taken from the bucket) back: verify the files against the manifest, make the domain, the accounts (without a password) and the aliases that are missing, and import the mail of each account into its folders.
+    DomainRestore { dir: PathBuf },
     AccountAdd { addr: String, password: PasswordSource },
     AccountList { domain: Option<String> },
     AccountSetPassword { addr: String, password: PasswordSource },
@@ -136,6 +138,7 @@ pub const DEFAULT_SELECTOR: &str = "rusty";
 pub const USAGE: &str = "usage: rustyctl [--config FILE | --dev [--data-dir DIR]] [--json] <command>\n\
 \n\
   domain add <name> [--mail-host H] [--admin-host H] | list | disable <name> | enable <name>\n\
+  domain restore <dir>                       put a backup of a domain back (the folder of one backup from the bucket): checks the files, makes what is missing, imports the mail\n\
   domain dns <name>                          the DNS records to publish (addresses, SPF, DKIM, DMARC, SRV)\n\
   domain check <name>                        check them against live DNS and record the result (exit 1 if a required one is wrong)\n\
   account add <addr> [--password-stdin | --prompt]\n\
@@ -365,6 +368,10 @@ pub fn parse_args(args: &[String]) -> Result<Parsed, UsageError> {
         ["domain", "check", name] => {
             plain()?;
             done(Command::DomainCheck { name: (*name).to_owned() })
+        }
+        ["domain", "restore", dir] => {
+            plain()?;
+            done(Command::DomainRestore { dir: PathBuf::from(dir) })
         }
         ["account", "add", addr] => {
             no_selector()?;
