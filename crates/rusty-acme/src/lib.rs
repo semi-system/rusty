@@ -5,6 +5,10 @@
 //! * A certificate is renewed [`RENEW_BEFORE_SECS`] before its end. A failure waits longer each time ([`backoff_secs`]), never so little that the authority's limit of failed validations is reached.
 #![forbid(unsafe_code)]
 
+mod adapter;
+
+pub use adapter::{Account, Challenges, Issued};
+
 use std::net::IpAddr;
 
 /// Renew a certificate this long before it ends (30 days).
