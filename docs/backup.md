@@ -75,3 +75,21 @@ database) and are fixed. Repeat the drill after any change to the stack, on a co
 # the mail: unpack blobs.tar.gz into the RustFS volume (or restore your bucket), then
 ./rusty-swarm verify
 ```
+
+## The backup of one domain, to the domain's backup S3
+
+Another thing from the backups above: those protect the platform; this one is the **domain administrator's**, for the data of one domain (docs/design-domain-backup.md). In the admin web, the Backup tab of the domain: the administrator enters **a backup S3 of their own**
+(an endpoint, a bucket and keys that have nothing to do with the S3 that holds the mail), chooses how often and how many copies to keep, tests the connection, and turns it on. It is **off until then**: mail takes a lot of room.
+
+What one backup is on the bucket (a folder named by its UTC time, `<prefix>/20261203T030000Z/`):
+
+| File | Content |
+|---|---|
+| `mail/<account>.mbox` | all the mail of the account, every folder (`X-Rusty-Folder` names the folder; the flags are the usual `Status` and `X-Status` headers) |
+| `MANIFEST` | put **last**: the format version, the times, the counts and, for every file, its size and SHA-256 |
+
+A folder with no `MANIFEST` is not a backup (the run did not finish) and is never counted or kept as one. Each backup is a whole copy; the copies beyond the number to keep are removed **after** a good run, never before, and a run that fails removes nothing that stands.
+Passwords are not in a backup, and the platform does not encrypt it: the bucket's own encryption and access rules are the protection.
+
+**Restore** with the tools that exist: make the accounts again (admin web or `rustyctl`, with new passwords), then put each `mail/<account>.mbox` into its account (the import of the Mailbox page of the admin web, or `rustyctl`); the mbox puts every message back in its folder with its date and flags.
+Check a file against the `MANIFEST` first: `sha256sum mail/alice.mbox` equals the `sha256` of that file in it. (Calendars, address books and the account list are added to the backup in the next step.)
