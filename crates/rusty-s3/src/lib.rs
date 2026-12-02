@@ -18,6 +18,7 @@ pub mod policy;
 pub mod probe;
 pub mod sigv4;
 pub mod store;
+pub mod upload;
 mod time;
 mod xml;
 
@@ -30,3 +31,4 @@ pub use opener::{S3StoreOpener, ACCESS_KEY_PURPOSE, OWNER_KIND, SECRET_KEY_PURPO
 pub use platform::{platform_client, platform_store};
 pub use policy::PolicyConnector;
 pub use store::S3BlobStore;
+pub use upload::StreamUpload;
