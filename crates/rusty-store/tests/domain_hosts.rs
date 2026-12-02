@@ -1,0 +1,72 @@
+//! The host names of a domain (migration 0060, docs/design-tenant-hosts.md): one mail host and one admin host, a name belongs to one domain in one role, a changed name starts as pending and an unchanged one keeps its state,
+//! the table refuses what is not a host name, and the hosts go with the domain.
+mod common;
+
+use common::pg::{pg_admin_url, PgTestDb};
+use rusty_core::Error;
+use rusty_store::{Store, StoreConfig};
+
+#[tokio::test]
+async fn a_domain_has_one_mail_host_and_one_admin_host_and_a_name_belongs_to_one_of_them() {
+    let Some(url) = pg_admin_url() else { return };
+    let db = PgTestDb::create_with_roles(&url).await;
+    let store = Store::open(StoreConfig::postgres(db.role_url("rusty_app"))).await.unwrap();
+    let dir = store.repos().directory.clone();
+    let hosts = store.repos().hosts.clone();
+    let one = dir.create_domain("one.test").await.unwrap();
+    let two = dir.create_domain("two.test").await.unwrap();
+
+    assert!(hosts.of_domain(one).await.unwrap().is_empty());
+    let mail = hosts.set(one, "mail", "mail.one.test", Some(100)).await.unwrap();
+    assert_eq!((mail.host.as_str(), mail.domain, mail.kind.as_str(), mail.state.as_str(), mail.created_at, mail.updated_at), ("mail.one.test", one, "mail", "pending", 100, 100));
+    hosts.set(one, "admin", "admin.one.test", Some(101)).await.unwrap();
+    let of = hosts.of_domain(one).await.unwrap();
+    assert_eq!(of.iter().map(|h| (h.kind.as_str(), h.host.as_str())).collect::<Vec<_>>(), [("mail", "mail.one.test"), ("admin", "admin.one.test")], "the mail host first");
+    assert_eq!(hosts.by_host("admin.one.test").await.unwrap().unwrap().kind, "admin");
+    assert!(hosts.by_host("nobody.test").await.unwrap().is_none());
+
+    // A name is one domain's in one role: another domain, or the same domain in the other role, cannot have it.
+    assert!(matches!(hosts.set(two, "mail", "mail.one.test", None).await, Err(Error::Conflict(_))));
+    assert!(matches!(hosts.set(one, "admin", "mail.one.test", None).await, Err(Error::Conflict(_))));
+    assert_eq!(hosts.of_domain(one).await.unwrap().len(), 2, "a refused change changed nothing");
+
+    // The state moves forward by the certificate service; the same name set again keeps it, a new name starts again.
+    assert!(hosts.set_state("mail.one.test", "dns_ok", Some(200)).await.unwrap());
+    assert!(hosts.set_state("mail.one.test", "ready", Some(201)).await.unwrap());
+    assert!(!hosts.set_state("nobody.test", "ready", None).await.unwrap());
+    assert!(hosts.set_state("mail.one.test", "sideways", None).await.is_err(), "the table knows the states");
+    let again = hosts.set(one, "mail", "mail.one.test", Some(300)).await.unwrap();
+    assert_eq!((again.state.as_str(), again.created_at, again.updated_at), ("ready", 100, 300), "the same name keeps its state and its age");
+    let renamed = hosts.set(one, "mail", "webmail.one.test", Some(400)).await.unwrap();
+    assert_eq!((renamed.host.as_str(), renamed.state.as_str()), ("webmail.one.test", "pending"));
+    assert!(hosts.by_host("mail.one.test").await.unwrap().is_none(), "the old name is nobody's now");
+    assert!(hosts.set(two, "mail", "mail.one.test", None).await.is_ok(), "and another domain can have it");
+
+    // What is not a host name, or not a kind, is refused.
+    for bad in ["", "ab", "nodots", "UPPER.test", "-a.test", "a-.test", "a..test", "a b.test", "a_b.test", ".a.test", "a.test.", &"a".repeat(64).repeat(5), "a\n.test"] {
+        assert!(hosts.set(one, "admin", bad, None).await.is_err(), "{bad:?}");
+    }
+    assert!(hosts.set(one, "webmail", "ok.one.test", None).await.is_err(), "the kind is mail or admin");
+
+    // All of them, by name; removing one; and the hosts go with their domain.
+    let all = hosts.all().await.unwrap();
+    assert_eq!(all.iter().map(|h| h.host.as_str()).collect::<Vec<_>>(), ["admin.one.test", "mail.one.test", "webmail.one.test"]);
+    assert!(hosts.remove(one, "admin").await.unwrap());
+    assert!(!hosts.remove(one, "admin").await.unwrap());
+    assert_eq!(hosts.of_domain(one).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn the_admin_may_write_the_hosts_and_a_service_may_not() {
+    let Some(url) = pg_admin_url() else { return };
+    let db = PgTestDb::create_with_roles(&url).await;
+    let operator = Store::open(StoreConfig::postgres(db.role_url("rusty_app"))).await.unwrap();
+    let d = operator.repos().directory.create_domain("grant.test").await.unwrap();
+    let admin = Store::open(StoreConfig::postgres(db.role_url("rusty_admin"))).await.unwrap();
+    admin.repos().hosts.set(d, "mail", "mail.grant.test", None).await.unwrap();
+    assert_eq!(admin.repos().hosts.all().await.unwrap().len(), 1);
+    for role in ["rusty_imap", "rusty_webmail", "rusty_smtp_in"] {
+        let s = Store::open(StoreConfig::postgres(db.role_url(role))).await.unwrap();
+        assert!(s.repos().hosts.set(d, "admin", "admin.grant.test", None).await.is_err(), "{role} cannot write the hosts");
+    }
+}

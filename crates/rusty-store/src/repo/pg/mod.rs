@@ -25,6 +25,7 @@ mod app_passwords;
 mod dav;
 mod sieve;
 mod dns_zone;
+mod hosts;
 mod totp;
 mod webmail_settings;
 mod backups;
