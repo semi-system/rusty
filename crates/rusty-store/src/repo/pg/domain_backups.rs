@@ -23,10 +23,12 @@ fn row(x: &sqlx::postgres::PgRow) -> std::result::Result<DomainBackup, sqlx::Err
         keep: x.try_get(9)?,
         check_status: x.try_get(10)?,
         checked_at: x.try_get(11)?,
-        next_run_at: x.try_get(12)?,
-        running_since: x.try_get(13)?,
-        last_state: x.try_get(14)?,
-        last_word: x.try_get(15)?,
+        check_requested_at: x.try_get(12)?,
+        run_requested_at: x.try_get(13)?,
+        next_run_at: x.try_get(14)?,
+        running_since: x.try_get(15)?,
+        last_state: x.try_get(16)?,
+        last_word: x.try_get(17)?,
     })
 }
 
@@ -59,6 +61,16 @@ impl DomainBackupRepo for PgRepo {
     async fn keys_changed(&self, domain: DomainId, now: Option<i64>) -> Result<bool> {
         let done = sqlx::query(r(sql::KEYS_CHANGED)).bind(domain.0).bind(now).execute(self.store.pool()).await.map_err(map_db_error)?;
         Ok(done.rows_affected() > 0)
+    }
+
+    async fn request_check(&self, domain: DomainId, now: Option<i64>) -> Result<bool> {
+        let done = sqlx::query(r(sql::REQUEST_CHECK)).bind(domain.0).bind(now).execute(self.store.pool()).await.map_err(map_db_error)?;
+        Ok(done.rows_affected() > 0)
+    }
+
+    async fn checks_pending(&self, limit: i64) -> Result<Vec<DomainId>> {
+        let rows = sqlx::query(r(sql::CHECKS_PENDING)).bind(limit).fetch_all(self.store.pool()).await.map_err(map_db_error)?;
+        rows.iter().map(|x| x.try_get::<i64, _>(0).map(DomainId)).collect::<std::result::Result<Vec<_>, sqlx::Error>>().map_err(map_db_error)
     }
 
     async fn record_check(&self, domain: DomainId, status: &str, now: Option<i64>) -> Result<bool> {

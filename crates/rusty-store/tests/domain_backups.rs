@@ -23,6 +23,14 @@ async fn a_backup_is_off_until_a_check_passed_and_a_change_of_the_s3_turns_it_of
     assert!(!b.enabled, "off by default");
     assert_eq!((b.check_status.as_str(), b.last_state.as_str(), b.next_run_at), ("unchecked", "never", None));
 
+    // A test is asked for by a mark on the row; the one that holds the keys sees it, and its answer clears it.
+    assert!(repo.checks_pending(10).await.unwrap().is_empty());
+    assert!(repo.request_check(dom, Some(1_000)).await.unwrap());
+    assert_eq!(repo.checks_pending(10).await.unwrap(), vec![dom]);
+    assert_eq!(repo.get(dom).await.unwrap().unwrap().check_requested_at, Some(1_000));
+    assert!(repo.record_check(dom, "auth", Some(1_000)).await.unwrap());
+    assert!(repo.checks_pending(10).await.unwrap().is_empty(), "answered");
+
     // It cannot be turned on before the connection was checked.
     assert!(matches!(repo.set_enabled(dom, true, Some(1_000)).await, Err(Error::Invalid(_))));
     assert!(repo.record_check(dom, "ok", Some(1_001)).await.unwrap());

@@ -4,14 +4,14 @@
 //! * `GET .../backup`: the settings, which keys are set (they are never returned), the check, the state of the schedule and the last runs. `configured: false` until the first `PUT`.
 //! * `PUT .../backup`: the S3 (obeying `rusty_core::storage_policy`: https, a public host, S3-valid names), the interval, the hour (UTC) and the copies to keep. The two keys are sealed and only ever overwritten; they are
 //!   required the first time and optional after (both or neither). A change of the S3 or of the keys clears the check and turns the backup off.
-//! * `POST .../backup/check`: queues a `domainbackup.check` job; the service that holds the unsealing key runs it and the result shows in `GET`.
+//! * `POST .../backup/check`: asks for a test; the service that holds the unsealing key and the mailboxes does it and the result shows in `GET`.
 //! * `POST .../backup/switch` with `{"enabled": true|false}`: `400 invalid` when turning on without a passed check, `404` when nothing is set.
 //!
 //! A deployment without `[sealing]` answers `503 unavailable` where a secret would be sealed.
 
 use std::sync::Arc;
 
-use rusty_core::storage_policy::{validate_tenant_s3, DOMAIN_BACKUP_CHECK_JOB_KIND};
+use rusty_core::storage_policy::validate_tenant_s3;
 use rusty_http::{Method, Request, Response, Router};
 use rusty_store::{BackupSettings, DomainBackup, BACKUP_ACCESS_KEY_PURPOSE, BACKUP_INTERVALS, BACKUP_SECRET_KEY_PURPOSE, BACKUP_SECRET_OWNER};
 use serde::{Deserialize, Serialize};
@@ -240,13 +240,10 @@ async fn backup_check(app: &AdminApp, req: Request) -> Response {
         Ok(d) => d,
         Err(r) => return r,
     };
-    match s.domain_backups.get(dom.id).await {
-        Ok(Some(_)) => {}
-        Ok(None) => return err(404, "not_found"),
+    match s.domain_backups.request_check(dom.id, None).await {
+        Ok(true) => {}
+        Ok(false) => return err(404, "not_found"),
         Err(e) => return fail(&e),
-    }
-    if let Err(e) = s.jobs.enqueue(DOMAIN_BACKUP_CHECK_JOB_KIND, Some(dom.id), &serde_json::json!({ "domain": dom.id.0 }), None).await {
-        return fail(&e);
     }
     json(200, &serde_json::json!({ "queued": true }))
 }

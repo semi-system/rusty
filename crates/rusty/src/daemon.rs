@@ -308,6 +308,10 @@ async fn build(
         services.push(Box::new(rusty_svc::SearchService::new()));
         // And the moves of a mailbox from another IMAP server (they need `[unsealing]`: the password of the other server is a sealed secret).
         services.push(Box::new(rusty_svc::MigrationService::new()));
+        // The test of the connection of a domain's backup S3 (docs/design-domain-backup.md): it needs the unsealing key, so only where the S3 opener exists.
+        if let Some(s3) = s3_opener.clone() {
+            services.push(Box::new(rusty_s3::DomainBackupCheckWorker::new(store.repos().domain_backups.clone(), Arc::new(rusty_s3::S3BackupProber::new(s3)))));
+        }
     }
     let outbound_dns = if runs(Role::Outbound) { dns } else { None };
     if let Some(dns) = outbound_dns {

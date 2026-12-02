@@ -9,6 +9,7 @@
 
 pub mod check_job;
 pub mod client;
+pub mod domain_backup;
 pub mod error;
 pub mod http;
 pub mod opener;
@@ -21,6 +22,7 @@ mod time;
 mod xml;
 
 pub use check_job::{enqueue_storage_check, Prober, S3Prober, StorageCheckWorker, STORAGE_CHECK_JOB_KIND};
+pub use domain_backup::{BackupProber, DomainBackupCheckWorker, S3BackupProber};
 pub use client::{Credentials, ListPage, ObjectMeta, S3Client, S3Config};
 pub use error::S3Fail;
 pub use http::{Connector, DirectConnector};

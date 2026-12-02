@@ -27,6 +27,9 @@ pub struct DomainBackup {
     pub keep: i32,
     pub check_status: String,
     pub checked_at: Option<i64>,
+    /// A test of the connection or a run was asked for and is not done yet.
+    pub check_requested_at: Option<i64>,
+    pub run_requested_at: Option<i64>,
     pub next_run_at: Option<i64>,
     pub running_since: Option<i64>,
     /// `never`, `ok` or `failed`.
@@ -68,7 +71,11 @@ pub trait DomainBackupRepo: Send + Sync {
     async fn put_settings(&self, domain: DomainId, s: &BackupSettings, now: Option<i64>) -> Result<DomainBackup>;
     /// The keys were replaced: the check starts again and the backup is off. Whether there is a row.
     async fn keys_changed(&self, domain: DomainId, now: Option<i64>) -> Result<bool>;
-    /// Record a check (`ok` or a fixed category; anything but `ok` also turns the backup off). Whether there is a row.
+    /// Ask for a test of the connection (the service that holds the keys does it). Whether there is a row.
+    async fn request_check(&self, domain: DomainId, now: Option<i64>) -> Result<bool>;
+    /// The domains with a test asked for, oldest first, at most `limit`.
+    async fn checks_pending(&self, limit: i64) -> Result<Vec<DomainId>>;
+    /// Record a check (`ok` or a fixed category; anything but `ok` also turns the backup off) and clear the request. Whether there is a row.
     async fn record_check(&self, domain: DomainId, status: &str, now: Option<i64>) -> Result<bool>;
     /// Turn it on (`Error::Invalid` unless the last check passed; the first run is at the next `start_hour` after `now`) or off. Whether there is a row.
     async fn set_enabled(&self, domain: DomainId, enabled: bool, now: Option<i64>) -> Result<bool>;
@@ -77,7 +84,7 @@ pub trait DomainBackupRepo: Send + Sync {
 }
 
 pub(crate) mod sql {
-    pub const GET: &str = "SELECT domain_id, enabled, endpoint, region, bucket, prefix, path_style, interval_hours, start_hour, keep, check_status, checked_at, next_run_at, running_since, last_state, last_word FROM domain_backups WHERE domain_id = $1";
+    pub const GET: &str = "SELECT domain_id, enabled, endpoint, region, bucket, prefix, path_style, interval_hours, start_hour, keep, check_status, checked_at, check_requested_at, run_requested_at, next_run_at, running_since, last_state, last_word FROM domain_backups WHERE domain_id = $1";
     const SAME_S3: &str = "(domain_backups.endpoint, domain_backups.region, domain_backups.bucket, domain_backups.prefix, domain_backups.path_style) IS NOT DISTINCT FROM (excluded.endpoint, excluded.region, excluded.bucket, excluded.prefix, excluded.path_style)";
     pub fn put() -> String {
         format!(
@@ -90,16 +97,18 @@ pub(crate) mod sql {
                next_run_at = CASE WHEN {SAME_S3} THEN domain_backups.next_run_at ELSE NULL END, \
                endpoint = excluded.endpoint, region = excluded.region, bucket = excluded.bucket, prefix = excluded.prefix, path_style = excluded.path_style, \
                interval_hours = excluded.interval_hours, start_hour = excluded.start_hour, keep = excluded.keep, updated_at = excluded.updated_at \
-             RETURNING domain_id, enabled, endpoint, region, bucket, prefix, path_style, interval_hours, start_hour, keep, check_status, checked_at, next_run_at, running_since, last_state, last_word"
+             RETURNING domain_id, enabled, endpoint, region, bucket, prefix, path_style, interval_hours, start_hour, keep, check_status, checked_at, check_requested_at, run_requested_at, next_run_at, running_since, last_state, last_word"
         )
     }
-    pub const KEYS_CHANGED: &str = "UPDATE domain_backups SET check_status = 'unchecked', checked_at = NULL, enabled = false, next_run_at = NULL, updated_at = COALESCE($2, {NOW}) WHERE domain_id = $1";
-    pub const RECORD_CHECK: &str = "UPDATE domain_backups SET check_status = $2, checked_at = COALESCE($3, {NOW}), enabled = (enabled AND $2 = 'ok'), updated_at = COALESCE($3, {NOW}) WHERE domain_id = $1";
+    pub const KEYS_CHANGED: &str = "UPDATE domain_backups SET check_status = 'unchecked', checked_at = NULL, check_requested_at = NULL, enabled = false, next_run_at = NULL, updated_at = COALESCE($2, {NOW}) WHERE domain_id = $1";
+    pub const RECORD_CHECK: &str = "UPDATE domain_backups SET check_status = $2, checked_at = COALESCE($3, {NOW}), check_requested_at = NULL, enabled = (enabled AND $2 = 'ok'), updated_at = COALESCE($3, {NOW}) WHERE domain_id = $1";
     /// The next time the hour of the day is `start_hour` (UTC), strictly after `now`.
     pub const ENABLE: &str = "UPDATE domain_backups SET enabled = true, \
         next_run_at = (CAST(floor(COALESCE($2, {NOW}) / 86400.0) AS BIGINT) * 86400 + start_hour * 3600) \
           + CASE WHEN (CAST(floor(COALESCE($2, {NOW}) / 86400.0) AS BIGINT) * 86400 + start_hour * 3600) > COALESCE($2, {NOW}) THEN 0 ELSE 86400 END, \
         updated_at = COALESCE($2, {NOW}) WHERE domain_id = $1";
+    pub const REQUEST_CHECK: &str = "UPDATE domain_backups SET check_requested_at = COALESCE($2, {NOW}), updated_at = COALESCE($2, {NOW}) WHERE domain_id = $1";
+    pub const CHECKS_PENDING: &str = "SELECT domain_id FROM domain_backups WHERE check_requested_at IS NOT NULL ORDER BY check_requested_at, domain_id LIMIT $1";
     pub const DISABLE: &str = "UPDATE domain_backups SET enabled = false, next_run_at = NULL, updated_at = COALESCE($2, {NOW}) WHERE domain_id = $1";
     pub const RUNS: &str = "SELECT id, started_at, finished_at, state, word, accounts, messages, bytes FROM domain_backup_runs WHERE domain_id = $1 ORDER BY id DESC LIMIT $2";
 }

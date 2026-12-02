@@ -151,6 +151,8 @@ COLUMN domain_backups.start_hour integer nullable=NO identity=NO/ collation= def
 COLUMN domain_backups.keep integer nullable=NO identity=NO/ collation= default=2
 COLUMN domain_backups.check_status text nullable=NO identity=NO/ collation=C default='unchecked'::text
 COLUMN domain_backups.checked_at bigint nullable=YES identity=NO/ collation= default=
+COLUMN domain_backups.check_requested_at bigint nullable=YES identity=NO/ collation= default=
+COLUMN domain_backups.run_requested_at bigint nullable=YES identity=NO/ collation= default=
 COLUMN domain_backups.next_run_at bigint nullable=YES identity=NO/ collation= default=
 COLUMN domain_backups.running_since bigint nullable=YES identity=NO/ collation= default=
 COLUMN domain_backups.last_state text nullable=NO identity=NO/ collation=C default='never'::text

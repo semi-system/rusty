@@ -131,6 +131,9 @@ BEGIN
     GRANT UPDATE (last_used_at) ON app_passwords TO rusty_imap;
     GRANT SELECT, UPDATE ON mailbox_transfers TO rusty_imap;   -- the exports and imports of the admin web are done where the mailboxes are (docs/design-mailbox-transfers.md)
     GRANT SELECT, UPDATE ON imap_migrations TO rusty_imap;   -- the worker of the move from another IMAP server (docs/design-imap-migration.md)
+    GRANT SELECT ON domain_backups TO rusty_imap;   -- the backup of a domain to its own S3 is run where the mailboxes are (docs/design-domain-backup.md)
+    GRANT UPDATE (check_status, checked_at, check_requested_at, run_requested_at, enabled, next_run_at, running_since, last_state, last_word, updated_at) ON domain_backups TO rusty_imap;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON domain_backup_runs TO rusty_imap;
     GRANT SELECT, UPDATE ON message_searches TO rusty_imap;   -- the searches of the admin web are run where the mailboxes are (docs/design-admin-search.md)
     GRANT SELECT, INSERT ON mailbox_transfer_chunks TO rusty_imap;
     GRANT SELECT, INSERT, UPDATE, DELETE ON messages TO rusty_imap;

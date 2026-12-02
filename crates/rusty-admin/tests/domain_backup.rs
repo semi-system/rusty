@@ -3,7 +3,6 @@
 mod common;
 
 use common::*;
-use rusty_core::storage_policy::DOMAIN_BACKUP_CHECK_JOB_KIND;
 use rusty_seal::Context;
 use serde_json::{json, Value};
 
@@ -49,7 +48,7 @@ async fn a_domain_administrator_sets_the_backup_of_their_domain_and_it_is_off_un
     let q = boss.post_empty("/api/v1/domains/one.test/backup/check").await;
     assert_eq!(q.status, 200, "{}", q.body);
     conforms(&q.json(), "Queued");
-    assert_eq!(r.count_jobs(DOMAIN_BACKUP_CHECK_JOB_KIND).await, 1);
+    assert_eq!(r.store.repos().domain_backups.checks_pending(10).await.unwrap(), vec![dom.id], "asked for, for the service that holds the keys");
     r.store.repos().domain_backups.record_check(dom.id, "ok", None).await.unwrap();
     let on = boss.post("/api/v1/domains/one.test/backup/switch", json!({ "enabled": true })).await;
     assert_eq!(on.status, 200, "{}", on.body);

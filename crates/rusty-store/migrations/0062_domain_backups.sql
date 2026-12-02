@@ -15,6 +15,9 @@ CREATE TABLE domain_backups (
   -- The result of the last connection check; a change of the S3 settings starts it again at 'unchecked'.
   check_status   text COLLATE "C" NOT NULL DEFAULT 'unchecked' CONSTRAINT domain_backups_check_valid CHECK (check_status ~ '^[a-z0-9-]{1,32}$'),
   checked_at     bigint,
+  -- Asked for by the administrator, done (and cleared) by the service that holds the mailboxes and the unsealing key: the table is the queue, as for the transfers of a mailbox.
+  check_requested_at bigint,
+  run_requested_at   bigint,
   next_run_at    bigint,
   running_since  bigint,
   -- never, ok, failed; with the fixed word of a failure.
