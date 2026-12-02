@@ -1,54 +1,28 @@
-//! The certificates of the host names, sealed, in the object store (docs/design-tenant-hosts.md, section 5): one object `certs/<host>.sealed` per host, holding `{host, cert_pem, key_pem}` sealed with the
-//! platform's sealing key. The seal binds the object to its host name, so an object copied under another name does not open. [`S3CertSource`] is what the services read (through a `CertSource`);
-//! [`put_host_cert`] is what the `acme` service writes. An object that does not open, does not parse or names another host is skipped (and counted), never a reason to lose the others.
+//! The certificates of the host names, sealed (docs/design-tenant-hosts.md, section 5), and where the services read them from. The format is `rusty_svc::seal_host_cert`: the same bytes whether they are an
+//! object `certs/<host>.sealed` in the object store (what the `acme` service writes, [`S3CertSource`], [`put_host_cert`]) or a row of `sealed_secrets` (what the admin web writes for a certificate a person uploaded,
+//! [`DbCertSource`]). [`CombinedCertSource`] reads both, and an uploaded certificate takes the place of one that was ordered for the same host.
+//! An object or a row that does not open, does not parse or names another host is skipped (and counted), never a reason to lose the others.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use rusty_core::{Error, Result};
-use rusty_svc::{CertSource, HostCert};
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use rusty_core::Result;
+use rusty_store::SealedReader;
+use rusty_svc::{clean_host, open_host_cert, open_host_cert_by_id, seal_host_cert, CertSource, HostCert, HOST_CERT_KIND, HOST_CERT_PURPOSE};
 
 use crate::client::S3Client;
 
 const PREFIX: &str = "certs/";
 const SUFFIX: &str = ".sealed";
-const KIND: &str = "hostcert";
-const PURPOSE: &str = "tls-cert-and-key";
 /// The most one certificate object may be (a chain and a key are a few KiB).
 const MAX_OBJECT: usize = 256 * 1024;
 
-#[derive(Serialize, Deserialize)]
-struct Plain {
-    host: String,
-    cert_pem: String,
-    key_pem: String,
-}
-
-/// The id a host name is sealed under: the first eight bytes of its SHA-256, as a non-negative number.
-fn host_id(host: &str) -> i64 {
-    let d = Sha256::digest(host.as_bytes());
-    let mut b = [0u8; 8];
-    b.copy_from_slice(&d[..8]);
-    i64::from_be_bytes(b) & i64::MAX
-}
-
-fn clean(host: &str) -> Result<String> {
-    let h = host.trim_end_matches('.').to_ascii_lowercase();
-    if h.is_empty() || h.len() > 253 || !h.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.') || h.starts_with('.') || h.contains("..") {
-        return Err(Error::Invalid("not a host name".into()));
-    }
-    Ok(h)
-}
-
-/// Write (or replace) the certificate of a host. The certificate and the key are checked to belong together before anything is stored.
+/// Write (or replace) the certificate of a host in the object store. The certificate and the key are checked to belong together before anything is stored.
 pub async fn put_host_cert(client: &S3Client, sealing: &rusty_seal::SealingKey, host: &str, cert_pem: &str, key_pem: &str) -> Result<()> {
-    let host = clean(host)?;
+    let host = clean_host(host)?;
     rusty_svc::certified_key(cert_pem.as_bytes(), key_pem.as_bytes())?;
-    let plain = serde_json::to_vec(&Plain { host: host.clone(), cert_pem: cert_pem.to_owned(), key_pem: key_pem.to_owned() }).map_err(|_| Error::Invalid("certificate".into()))?;
-    let sealed = sealing.seal(&rusty_seal::Context::new(KIND, host_id(&host), PURPOSE)?, &plain)?;
+    let sealed = seal_host_cert(sealing, &host, cert_pem, key_pem)?;
     client.put(&format!("{PREFIX}{host}{SUFFIX}"), Bytes::from(sealed)).await?;
     Ok(())
 }
@@ -66,10 +40,7 @@ impl S3CertSource {
 
     fn open(&self, key: &str, sealed: &[u8]) -> Option<HostCert> {
         let host = key.strip_prefix(PREFIX)?.strip_suffix(SUFFIX)?;
-        let host = clean(host).ok()?;
-        let plain = self.unsealer.unseal(&rusty_seal::Context::new(KIND, host_id(&host), PURPOSE).ok()?, sealed).ok()?;
-        let p: Plain = serde_json::from_slice(&plain).ok()?;
-        (clean(&p.host).ok()? == host).then(|| HostCert { host, cert_pem: p.cert_pem.into_bytes(), key_pem: p.key_pem.into_bytes() })
+        open_host_cert(&self.unsealer, host, sealed)
     }
 }
 
@@ -100,5 +71,50 @@ impl CertSource for S3CertSource {
                 None => return Ok(out),
             }
         }
+    }
+}
+
+/// The certificates people uploaded, in `sealed_secrets` (owner kind `hostcert`, the owner id being the id of the host name).
+pub struct DbCertSource {
+    reader: SealedReader,
+    unsealer: Arc<rusty_seal::Unsealer>,
+}
+
+impl DbCertSource {
+    pub fn new(reader: SealedReader, unsealer: Arc<rusty_seal::Unsealer>) -> DbCertSource {
+        DbCertSource { reader, unsealer }
+    }
+}
+
+#[async_trait]
+impl CertSource for DbCertSource {
+    async fn certs(&self) -> Result<Vec<HostCert>> {
+        let mut out = Vec::new();
+        for row in self.reader.list_kind(HOST_CERT_KIND, HOST_CERT_PURPOSE).await? {
+            match open_host_cert_by_id(&self.unsealer, row.owner_id, &row.sealed) {
+                Some(c) => out.push(c),
+                None => tracing::warn!("an uploaded certificate did not open and is skipped"),
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Several sources as one: for a host that is in more than one, the earlier source wins (the uploaded certificate before the ordered one). A source that cannot be read is an error of the whole:
+/// a host must not lose its uploaded certificate to the ordered one because the database blinked.
+pub struct CombinedCertSource(pub Vec<Arc<dyn CertSource>>);
+
+#[async_trait]
+impl CertSource for CombinedCertSource {
+    async fn certs(&self) -> Result<Vec<HostCert>> {
+        let mut out: Vec<HostCert> = Vec::new();
+        for s in &self.0 {
+            for c in s.certs().await? {
+                if !out.iter().any(|o| o.host == c.host) {
+                    out.push(c);
+                }
+            }
+        }
+        Ok(out)
     }
 }

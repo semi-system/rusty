@@ -2544,12 +2544,16 @@ dependencies = [
  "rusty-seal",
  "rusty-store",
  "rusty-valkey",
+ "serde",
+ "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "tokio-rustls",
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "x509-parser",
 ]
 
 [[package]]

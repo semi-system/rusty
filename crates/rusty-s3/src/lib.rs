@@ -29,7 +29,7 @@ pub use domain_backup_run::{BackupClients, DomainBackupService};
 pub use domain_backup::{BackupProber, DomainBackupCheckWorker, S3BackupProber};
 pub use client::{Credentials, ListPage, ObjectMeta, S3Client, S3Config};
 pub use error::S3Fail;
-pub use host_certs::{put_host_cert, S3CertSource};
+pub use host_certs::{put_host_cert, CombinedCertSource, DbCertSource, S3CertSource};
 pub use http::{Connector, DirectConnector};
 pub use opener::{S3StoreOpener, ACCESS_KEY_PURPOSE, OWNER_KIND, SECRET_KEY_PURPOSE};
 pub use platform::{platform_client, platform_store};
