@@ -79,6 +79,116 @@ fn file_name(local: &str) -> String {
     local.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+') { c } else { '_' }).collect()
 }
 
+/// The lines of a calendar object that go into a combined calendar: its components, without the wrapper (`BEGIN:VCALENDAR`, `END:VCALENDAR`, `VERSION`, `PRODID`, `CALSCALE`, `METHOD`), and a `VTIMEZONE` only the first time its `TZID` is met.
+pub fn calendar_inner(body: &str, zones: &mut std::collections::BTreeSet<String>) -> String {
+    let mut out = String::new();
+    let mut zone: Option<(String, String)> = None;
+    let mut skipping = false;
+    for line in body.lines() {
+        let continued = line.starts_with(' ') || line.starts_with('\t');
+        if continued {
+            if skipping {
+                continue;
+            }
+        } else {
+            skipping = false;
+            let up = line.to_ascii_uppercase();
+            if up == "BEGIN:VCALENDAR" || up == "END:VCALENDAR" || ["VERSION", "PRODID", "CALSCALE", "METHOD"].iter().any(|p| up.starts_with(&format!("{p}:")) || up.starts_with(&format!("{p};"))) {
+                skipping = true;
+                continue;
+            }
+        }
+        if let Some((tzid, text)) = zone.as_mut() {
+            text.push_str(line);
+            text.push_str(CRLF);
+            if let Some(v) = line.strip_prefix("TZID:") {
+                *tzid = v.trim().to_owned();
+            }
+            if line.eq_ignore_ascii_case("END:VTIMEZONE") {
+                let (tzid, text) = zone.take().unwrap_or_default();
+                if zones.insert(tzid) {
+                    out.push_str(&text);
+                }
+            }
+            continue;
+        }
+        if line.eq_ignore_ascii_case("BEGIN:VTIMEZONE") {
+            zone = Some((String::new(), format!("{line}{CRLF}")));
+            continue;
+        }
+        out.push_str(line);
+        out.push_str(CRLF);
+    }
+    out
+}
+
+const CRLF: &str = "\r\n";
+
+/// A vCard as lines, each ending in CRLF.
+pub fn card_block(body: &str) -> String {
+    body.lines().map(|l| format!("{l}{CRLF}")).collect()
+}
+
+/// The calendars and address books of one account: `calendars/<local>/<name>.ics` and `contacts/<local>/<name>.vcf`, one file each (an empty collection has none).
+async fn account_dav(ctx: &Context, client: &S3Client, stamp: &str, account: AccountId, local: &str, files: &mut Vec<File>) -> std::result::Result<(), &'static str> {
+    for (kind, dir, ext) in [("calendar", "calendars", "ics"), ("addressbook", "contacts", "vcf")] {
+        let collections = ctx.dav.collections(account, kind).await.map_err(|_| "failed")?;
+        for c in collections {
+            let objects = ctx.dav.objects(c.id, 100_000).await.map_err(|_| "failed")?;
+            if objects.is_empty() {
+                continue;
+            }
+            let name = format!("{dir}/{}/{}.{ext}", file_name(local), file_name(&c.name));
+            let mut up = StreamUpload::new(client, &format!("{stamp}/{name}"));
+            let mut zones = std::collections::BTreeSet::new();
+            let mut buf = String::new();
+            if kind == "calendar" {
+                buf.push_str("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Rusty Mail Server//Backup//EN\r\n");
+            }
+            for o in &objects {
+                buf.push_str(&if kind == "calendar" { calendar_inner(&o.body, &mut zones) } else { card_block(&o.body) });
+                if buf.len() >= FLUSH {
+                    up.write(buf.as_bytes()).await.map_err(word_of)?;
+                    buf.clear();
+                }
+            }
+            if kind == "calendar" {
+                buf.push_str("END:VCALENDAR\r\n");
+            }
+            up.write(buf.as_bytes()).await.map_err(word_of)?;
+            let (size, sha256) = up.finish().await.map_err(word_of)?;
+            files.push(File { name, size, sha256 });
+        }
+    }
+    Ok(())
+}
+
+/// A small JSON file of the backup (`accounts.json`, `domain.json`): who is in the domain and how it is set, never a password hash, a key or a secret.
+async fn put_json(client: &S3Client, stamp: &str, name: &str, value: &serde_json::Value, files: &mut Vec<File>) -> std::result::Result<(), &'static str> {
+    let body = Bytes::from(serde_json::to_vec_pretty(value).map_err(|_| "failed")?);
+    let sha256: String = <sha2::Sha256 as sha2::Digest>::digest(&body).iter().map(|b| format!("{b:02x}")).collect();
+    let size = body.len() as u64;
+    client.put(&format!("{stamp}/{name}"), body).await.map_err(word_of)?;
+    files.push(File { name: name.to_owned(), size, sha256 });
+    Ok(())
+}
+
+/// The roster, the aliases and the domain, then the manifest last.
+#[allow(clippy::too_many_arguments)]
+async fn finish(ctx: &Context, client: &S3Client, stamp: &str, started: i64, finished: i64, domain: DomainId, domain_name: &str, roster: Vec<serde_json::Value>, files: &mut Vec<File>, sum: &Summary) -> std::result::Result<(), &'static str> {
+    let mut aliases = Vec::new();
+    let mut after = None;
+    loop {
+        let page = ctx.directory.list_aliases(domain, after, 200).await.map_err(|_| "failed")?;
+        let Some(last) = page.last() else { break };
+        after = Some(last.id);
+        aliases.extend(page.iter().map(|a| serde_json::json!({ "alias": format!("{}@{}", a.local, domain_name), "account": format!("{}@{}", a.account_local, a.account_domain) })));
+    }
+    put_json(client, stamp, "accounts.json", &serde_json::json!({ "accounts": roster, "aliases": aliases }), files).await?;
+    put_json(client, stamp, "domain.json", &serde_json::json!({ "name": domain_name, "format": FORMAT_VERSION }), files).await?;
+    client.put(&format!("{stamp}/MANIFEST"), Bytes::from(manifest(stamp, started, finished, files, sum))).await.map_err(word_of)
+}
+
 /// The mail of one account into `<stamp>/mail/<local>.mbox`.
 async fn account_mail(ctx: &Context, client: &S3Client, stamp: &str, account: AccountId, local: &str, sum: &mut Summary, files: &mut Vec<File>) -> std::result::Result<(), &'static str> {
     let name = format!("mail/{}.mbox", file_name(local));
@@ -126,6 +236,8 @@ pub async fn backup_domain(ctx: &Context, client: &S3Client, domain: DomainId, s
     let mut sum = Summary::default();
     let mut files = Vec::new();
     let mut after = None;
+    let mut roster: Vec<serde_json::Value> = Vec::new();
+    let Some(domain_name) = ctx.directory.list_domains(Some(DomainId(domain.0 - 1)), 1).await.ok().and_then(|v| v.into_iter().find(|d| d.id == domain)).map(|d| d.name) else { return Err("failed") };
     let done = loop {
         let page = match ctx.directory.list_accounts(domain, after, 200).await {
             Ok(p) => p,
@@ -140,6 +252,11 @@ pub async fn backup_domain(ctx: &Context, client: &S3Client, domain: DomainId, s
                 failed = Some(w);
                 break;
             }
+            if let Err(w) = account_dav(ctx, client, stamp, a.id, &a.local, &mut files).await {
+                failed = Some(w);
+                break;
+            }
+            roster.push(serde_json::json!({ "address": format!("{}@{}", a.local, domain_name), "status": a.status.as_str(), "created_at": a.created_at }));
             sum.accounts += 1;
         }
         if let Some(w) = failed {
@@ -147,7 +264,7 @@ pub async fn backup_domain(ctx: &Context, client: &S3Client, domain: DomainId, s
         }
     };
     let result = match done {
-        Ok(()) => client.put(&format!("{stamp}/MANIFEST"), Bytes::from(manifest(stamp, started, finished_at(), &files, &sum))).await.map_err(word_of),
+        Ok(()) => finish(ctx, client, stamp, started, finished_at(), domain, &domain_name, roster, &mut files, &sum).await,
         Err(w) => Err(w),
     };
     match result {
@@ -308,5 +425,38 @@ impl Service for DomainBackupService {
         }
         tracing::info!("domain backup service stopped");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ZONE: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//y//EN\r\nBEGIN:VTIMEZONE\r\nTZID:Europe/Paris\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:{}\r\nSUMMARY:{}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+    #[test]
+    fn calendar_objects_become_one_calendar_with_each_time_zone_once() {
+        let mut zones = std::collections::BTreeSet::new();
+        let a = calendar_inner(&ZONE.replacen("{}", "1", 1).replacen("{}", "one", 1), &mut zones);
+        let b = calendar_inner(&ZONE.replacen("{}", "2", 1).replacen("{}", "two", 1), &mut zones);
+        assert!(a.contains("BEGIN:VTIMEZONE") && !b.contains("VTIMEZONE"), "the zone is kept the first time only");
+        let all = format!("{a}{b}");
+        assert_eq!(all.matches("BEGIN:VEVENT").count(), 2);
+        assert!(!all.contains("VCALENDAR") && !all.contains("VERSION") && !all.contains("PRODID"));
+        assert!(all.ends_with("END:VEVENT\r\n") && all.lines().all(|l| !l.is_empty()));
+    }
+
+    #[test]
+    fn a_folded_wrapper_line_does_not_leak_and_cards_end_in_crlf() {
+        let mut zones = std::collections::BTreeSet::new();
+        let t = calendar_inner("BEGIN:VCALENDAR\nPRODID:-//a\n //b\nBEGIN:VEVENT\nSUMMARY:x\nEND:VEVENT\nEND:VCALENDAR\n", &mut zones);
+        assert_eq!(t, "BEGIN:VEVENT\r\nSUMMARY:x\r\nEND:VEVENT\r\n");
+        assert_eq!(card_block("BEGIN:VCARD\nFN:A\nEND:VCARD"), "BEGIN:VCARD\r\nFN:A\r\nEND:VCARD\r\n");
+    }
+
+    #[test]
+    fn a_name_cannot_make_a_path() {
+        assert_eq!(file_name("a/../b c"), "a_.._b_c");
+        assert!(is_stamp("20261203T030000Z") && !is_stamp("20261203T030000") && !is_stamp("notes.txt"));
     }
 }

@@ -69,6 +69,18 @@ async fn a_backup_is_one_mbox_per_account_with_a_true_manifest_and_old_copies_go
     let (mb, folders) = inbox_of(stranger).await;
     mb.append(folders[0].id, raw("not-ours"), Flags::empty()).await.unwrap();
 
+    // A calendar with two events (one zone), and an address book with a card, for alice.
+    ctx.dav.ensure_defaults(alice).await.unwrap();
+    let cal = ctx.dav.collections(alice, "calendar").await.unwrap().remove(0);
+    let book = ctx.dav.collections(alice, "addressbook").await.unwrap().remove(0);
+    for (name, uid, summary) in [("a.ics", "u1", "Lunch"), ("b.ics", "u2", "Review")] {
+        let body = format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//t//EN\r\nBEGIN:VTIMEZONE\r\nTZID:Europe/Paris\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART;TZID=Europe/Paris:20261210T120000\r\nSUMMARY:{summary}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+        let new = rusty_store::repo::NewDavObject { name: name.into(), uid: uid.into(), body, component: "VEVENT".into(), starts_at: Some(1), ends_at: Some(2), recurring: false };
+        ctx.dav.put(cal.id, &new, &rusty_store::repo::Precondition::None).await.unwrap();
+    }
+    let card = rusty_store::repo::NewDavObject { name: "c.vcf".into(), uid: "c1".into(), body: "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:c1\r\nFN:Carol\r\nEND:VCARD\r\n".into(), component: "VCARD".into(), starts_at: None, ends_at: None, recurring: false };
+    ctx.dav.put(book.id, &card, &rusty_store::repo::Precondition::None).await.unwrap();
+
     let bucket = format!("rt-bkrun-{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
     let c = client(&endpoint, &creds, &bucket);
     c.create_bucket().await.unwrap();
@@ -93,6 +105,15 @@ async fn a_backup_is_one_mbox_per_account_with_a_true_manifest_and_old_copies_go
         assert_eq!(f["sha256"].as_str(), Some(sha.as_str()));
     }
 
+    // The calendar is one calendar with both events and the zone once; the card is there; the roster has the accounts and no hash or key.
+    let ics = String::from_utf8(c.get(&format!("{stamp}/calendars/alice/{}.ics", cal.name), None, 1 << 20).await.unwrap().to_vec()).unwrap();
+    assert!(ics.starts_with("BEGIN:VCALENDAR\r\n") && ics.ends_with("END:VCALENDAR\r\n"));
+    assert_eq!((ics.matches("BEGIN:VEVENT").count(), ics.matches("BEGIN:VTIMEZONE").count(), ics.matches("BEGIN:VCALENDAR").count()), (2, 1, 1), "{ics}");
+    assert!(String::from_utf8_lossy(&c.get(&format!("{stamp}/contacts/alice/{}.vcf", book.name), None, 1 << 20).await.unwrap()).contains("FN:Carol"));
+    assert!(c.head(&format!("{stamp}/calendars/bob/{}.ics", cal.name)).await.unwrap().is_none(), "no file for an empty collection");
+    let roster = String::from_utf8(c.get(&format!("{stamp}/accounts.json"), None, 1 << 20).await.unwrap().to_vec()).unwrap();
+    assert!(roster.contains("alice@one.test") && roster.contains("bob@one.test") && !roster.contains("eve@") && !roster.to_lowercase().contains("argon") && !roster.contains("pw-alice"), "{roster}");
+    assert!(String::from_utf8_lossy(&c.get(&format!("{stamp}/domain.json"), None, 1 << 20).await.unwrap()).contains("one.test"));
     // Retention: three more good backups, keep 2; an unfinished one (no manifest) between them is removed, an unrelated object is left alone.
     c.put("notes.txt", Bytes::from_static(b"mine")).await.unwrap();
     c.put("20261101T000000Z/mail/old.mbox", Bytes::from_static(b"unfinished")).await.unwrap();
