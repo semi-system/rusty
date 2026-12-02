@@ -69,7 +69,7 @@ The **IMAP service** (it holds the mailboxes and the unsealing key, and already 
 
 ## 7. Restore
 
-A backup is a restore **by the tools that exist**, not by a new one at first: the accounts are made again from `accounts.json` (the admin web or `rustyctl`, with new passwords); each `mail/<account>.mbox` is imported into the account (`Mailbox` > import in the admin web, or `rustyctl mailbox import`);
+`rustyctl domain restore <dir>` (built): it verifies the downloaded folder against the manifest, makes the missing domain, accounts (with no password) and aliases, and imports each `mail/<account>.mbox` into its folders. Calendars and address books are imported by any client.
 the `.ics` and `.vcf` files are imported by any calendar or contacts program (or put through CalDAV). `docs/backup.md` gets the page for it. A `rustyctl domain restore` that does all of this from the bucket is a later step.
 
 ## 8. Steps (each a pull request with tests)

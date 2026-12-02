@@ -2211,6 +2211,7 @@ dependencies = [
  "rusty-smtp",
  "rusty-store",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
 ]

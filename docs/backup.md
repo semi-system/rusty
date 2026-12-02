@@ -95,7 +95,13 @@ What one backup is on the bucket (a folder named by its UTC time, `<prefix>/2026
 A folder with no `MANIFEST` is not a backup (the run did not finish) and is never counted or kept as one. Each backup is a whole copy; the copies beyond the number to keep are removed **after** a good run, never before, and a run that fails removes nothing that stands.
 Passwords are not in a backup, and the platform does not encrypt it: the bucket's own encryption and access rules are the protection.
 
-**Restore** with the tools that exist: make the accounts again (admin web or `rustyctl`, with new passwords), then put each `mail/<account>.mbox` into its account (the import of the Mailbox page of the admin web, or `rustyctl`); the mbox puts every message back in its folder with its date and flags.
+**Restore**: download the folder of one backup from the bucket (any S3 tool: `aws s3 sync`, `rclone`, `mc mirror`) and run
+
+```sh
+rustyctl domain restore ./20261203T030000Z
+```
+
+It checks every file against the `MANIFEST` (size and SHA-256) first: a backup that does not verify restores **nothing**. Then it makes what is missing (the domain, the accounts, the aliases) and imports the mail of each account into its own folders, with its dates and flags. Accounts made this way have **no password**: set one with `rustyctl account set-password`. Run it again and no account is made twice (the mail is added again, so restore into an empty account). `mailbox import <addr> <file.mbox>` now also puts each message in the folder its file names.
 Check a file against the `MANIFEST` first: `sha256sum mail/alice.mbox` equals the `sha256` of that file in it. Calendars and address books are imported by any calendar or contacts program.
 
 ## A copy off the machine, on an S3 (`BACKUP_S3_*`)
