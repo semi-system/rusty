@@ -31,8 +31,7 @@ pub fn clean_host(host: &str) -> Result<String> {
 /// The id a host name is sealed under: the first eight bytes of its SHA-256, as a non-negative number (the database computes the same one in `rs_host_id`).
 pub fn host_id(host: &str) -> i64 {
     let d = Sha256::digest(host.as_bytes());
-    let mut b = [0u8; 8];
-    b.copy_from_slice(&d[..8]);
+    let b: [u8; 8] = d.first_chunk::<8>().copied().unwrap_or_default();
     i64::from_be_bytes(b) & i64::MAX
 }
 

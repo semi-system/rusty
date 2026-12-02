@@ -20,6 +20,10 @@ use crate::manage::{body, err, json, no_query, platform_only, scoped_domain};
 struct HostJson {
     host: String,
     state: String,
+    /// `none`, `uploaded` (a certificate a person put here: nothing renews it) or `acme` (ordered and renewed by the platform).
+    cert_source: String,
+    /// When the certificate ends (unix seconds).
+    cert_not_after: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -29,7 +33,7 @@ struct HostsJson {
 }
 
 fn hosts_json(rows: Vec<rusty_store::HostRow>) -> HostsJson {
-    let pick = |kind: &str| rows.iter().find(|r| r.kind == kind).map(|r| HostJson { host: r.host.clone(), state: r.state.clone() });
+    let pick = |kind: &str| rows.iter().find(|r| r.kind == kind).map(|r| HostJson { host: r.host.clone(), state: r.state.clone(), cert_source: r.cert_source.clone(), cert_not_after: r.cert_not_after });
     HostsJson { mail: pick("mail"), admin: pick("admin") }
 }
 
@@ -147,6 +151,114 @@ async fn hosts_put(app: &AdminApp, req: Request) -> Response {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PutCertificate {
+    /// The certificate and its chain, PEM.
+    certificate: String,
+    /// The private key, PEM.
+    private_key: String,
+}
+
+const MAX_CERT_PEM: usize = 64 * 1024;
+const MAX_KEY_PEM: usize = 16 * 1024;
+
+/// The host of a kind of the domain in the path, or the refusal (`400` for a kind that is not one, `404` when the domain has no such host).
+async fn host_of(s: &crate::api::Services, domain: rusty_core::DomainId, kind: Option<&str>) -> Result<rusty_store::HostRow, Response> {
+    let kind = match kind {
+        Some(k @ ("mail" | "admin")) => k,
+        _ => return Err(err(400, "invalid")),
+    };
+    match s.hosts.of_domain(domain).await {
+        Ok(rows) => rows.into_iter().find(|r| r.kind == kind).ok_or_else(|| err(404, "not_found")),
+        Err(e) => Err(fail(&e)),
+    }
+}
+
+/// `PUT .../hosts/{kind}/certificate`: a certificate and key a person uploads for a host of the domain, for the domain's administrators and the platform's. The certificate must cover the name, be in
+/// its validity period and match the key (`400` with the fixed `reason`); it is sealed and kept, the host is `ready`, and nothing renews it: the platform ordering for the host stops.
+async fn certificate_put(app: &AdminApp, req: Request) -> Response {
+    let (_, p) = match app.require(&req, true).await {
+        Ok(x) => x,
+        Err(r) => return r,
+    };
+    if let Err(r) = no_query(&req) {
+        return r;
+    }
+    let Some(s) = app.services.as_ref() else { return err(503, "unavailable") };
+    let dom = match scoped_domain(app, &p, req.param("d").unwrap_or_default()).await {
+        Ok(d) => d,
+        Err(r) => return r,
+    };
+    let row = match host_of(s, dom.id, req.param("kind")).await {
+        Ok(r) => r,
+        Err(r) => return r,
+    };
+    let b: PutCertificate = match body(&req) {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    if b.certificate.len() > MAX_CERT_PEM || b.private_key.len() > MAX_KEY_PEM {
+        return err(400, "invalid");
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+    let info = match rusty_svc::check_host_cert(&row.host, b.certificate.as_bytes(), b.private_key.as_bytes(), now) {
+        Ok(i) => i,
+        Err(rusty_core::Error::Invalid(reason)) => return Response::json(400, &serde_json::json!({ "error": "invalid", "reason": reason })).with_header("cache-control", "no-store"),
+        Err(e) => return fail(&e),
+    };
+    let Some(seal) = s.sealing.as_ref() else { return err(503, "unavailable") };
+    let sealed = match rusty_svc::seal_host_cert(seal, &row.host, &b.certificate, &b.private_key) {
+        Ok(x) => x,
+        Err(e) => return fail(&e),
+    };
+    if let Err(e) = s.sealed.put(rusty_svc::HOST_CERT_KIND, rusty_svc::host_id(&row.host), rusty_svc::HOST_CERT_PURPOSE, &seal.id().to_hex(), &sealed).await {
+        return fail(&e);
+    }
+    match s.hosts.set_certificate(&row.host, "uploaded", Some(info.not_after), None).await {
+        Ok(true) => {}
+        Ok(false) => return err(404, "not_found"),
+        Err(e) => return fail(&e),
+    }
+    match s.hosts.of_domain(dom.id).await {
+        Ok(rows) => json(200, &hosts_json(rows)),
+        Err(e) => fail(&e),
+    }
+}
+
+/// `DELETE .../hosts/{kind}/certificate`: take the uploaded certificate away; the host goes back to `pending` and the platform orders one for it again.
+async fn certificate_delete(app: &AdminApp, req: Request) -> Response {
+    let (_, p) = match app.require(&req, true).await {
+        Ok(x) => x,
+        Err(r) => return r,
+    };
+    if let Err(r) = no_query(&req) {
+        return r;
+    }
+    let Some(s) = app.services.as_ref() else { return err(503, "unavailable") };
+    let dom = match scoped_domain(app, &p, req.param("d").unwrap_or_default()).await {
+        Ok(d) => d,
+        Err(r) => return r,
+    };
+    let row = match host_of(s, dom.id, req.param("kind")).await {
+        Ok(r) => r,
+        Err(r) => return r,
+    };
+    if row.cert_source != "uploaded" {
+        return err(404, "not_found");
+    }
+    if let Err(e) = s.sealed.delete(rusty_svc::HOST_CERT_KIND, rusty_svc::host_id(&row.host), rusty_svc::HOST_CERT_PURPOSE).await {
+        return fail(&e);
+    }
+    if let Err(e) = s.hosts.set_certificate(&row.host, "none", None, None).await {
+        return fail(&e);
+    }
+    match s.hosts.of_domain(dom.id).await {
+        Ok(rows) => json(200, &hosts_json(rows)),
+        Err(e) => fail(&e),
+    }
+}
+
 macro_rules! route {
     ($router:expr, $app:expr, $method:expr, $path:expr, |$a:ident, $r:ident| $call:expr) => {{
         let app = $app.clone();
@@ -159,6 +271,8 @@ macro_rules! route {
 
 pub fn routes(app: Arc<AdminApp>, router: Router) -> Router {
     let router = route!(router, app, Method::Get, "/api/v1/domains/{d}/hosts", |a, r| hosts_get(&a, r).await);
+    let router = route!(router, app, Method::Put, "/api/v1/domains/{d}/hosts/{kind}/certificate", |a, r| certificate_put(&a, r).await);
+    let router = route!(router, app, Method::Delete, "/api/v1/domains/{d}/hosts/{kind}/certificate", |a, r| certificate_delete(&a, r).await);
     route!(router, app, Method::Put, "/api/v1/domains/{d}/hosts", |a, r| hosts_put(&a, r).await)
 }
 
