@@ -89,7 +89,9 @@
     "Backups": { "now": "integer", "items": "BackupRun[]" },
     "Migration": { "id": "integer", "host": "string", "port": "integer", "security": "string", "user": "string", "requested_by": "string", "state": "string", "stopping": "boolean", "folder": "string|null", "folders_total": "integer", "folders_done": "integer", "messages": "integer", "skipped": "integer", "bytes": "integer", "error": "string|null", "created_at": "integer", "finished_at": "integer|null" },
     "MigrationList": { "items": "Migration[]" },
-    "Audit": { "items": "AuditEntry[]", "next": "integer|null" }
+    "Audit": { "items": "AuditEntry[]", "next": "integer|null" },
+    "DomainHost": { "host": "string", "state": "string" },
+    "DomainHosts": { "mail": "DomainHost|null", "admin": "DomainHost|null" }
   },
   "endpoints": [
     { "method": "GET", "path": "/mail/config-v1.1.xml", "auth": "none", "request": { "emailaddress": "string (query, optional)" }, "response": null, "status": 200, "note": "Mozilla autoconfig XML for mail clients (the platform's IMAP and submission servers), whatever the domain; served on port 80 for hosts autoconfig.*; 404 when no mail host is configured" },
@@ -99,7 +101,7 @@
     { "method": "GET", "path": "/api/v1/setup", "auth": "none", "request": null, "response": "SetupState", "status": 200, "note": "404 once a platform administrator exists" },
     { "method": "POST", "path": "/api/v1/setup", "auth": "none", "request": { "token": "string", "address": "string", "password": "string" }, "response": "Me", "status": 201, "note": "404 once a platform administrator exists" },
     { "method": "GET", "path": "/api/v1/domains", "auth": "admin", "request": null, "response": "DomainList", "status": 200, "note": "a domain administrator sees its own domain only" },
-    { "method": "POST", "path": "/api/v1/domains", "auth": "platform", "request": { "name": "string" }, "response": "Domain", "status": 201 },
+    { "method": "POST", "path": "/api/v1/domains", "auth": "platform", "request": { "name": "string", "mail_host": "string (optional)", "admin_host": "string (optional)" }, "response": "Domain", "status": 201, "note": "the mail host and the admin host are saved with the domain (docs/design-tenant-hosts.md): 400 invalid for a name that is not a host name or is the platform's own, 409 conflict for a name another domain has; a domain refused for its names is not made" },
     { "method": "POST", "path": "/api/v1/domains/{d}/disable", "auth": "platform", "request": null, "response": "Domain", "status": 200 },
     { "method": "POST", "path": "/api/v1/domains/{d}/enable", "auth": "platform", "request": null, "response": "Domain", "status": 200 },
     { "method": "GET", "path": "/api/v1/domains/{d}/accounts", "auth": "admin", "request": null, "response": "AccountList", "status": 200 },
@@ -183,6 +185,8 @@
     { "method": "GET", "path": "/api/v1/backups", "auth": "platform", "request": null, "response": "Backups", "status": 200, "note": "what the deployment tool did about backups, newest first (the last 60): backups, drills and restores; platform administrators only" },
     { "method": "GET", "path": "/api/v1/plans", "auth": "admin", "request": null, "response": "PlanList", "status": 200 },
     { "method": "PUT", "path": "/api/v1/plans", "auth": "platform", "request": { "name": "string", "quota_bytes": "integer|null", "max_message_bytes": "integer|null", "messages_per_hour": "integer|null (optional)", "protocols": "string[]|null (optional: imap, pop3, submission)", "spam_junk_score": "number|null (optional, 0 to 100)", "spam_reject_score": "number|null (optional, 0 to 100, above the junk score)", "spam_retention_days": "integer|null (optional, 1 to 36500)", "retention_days": "integer|null (optional, 1 to 36500)" }, "response": "Plan", "status": 200, "note": "creates the plan (201) or changes its limits; a null limit removes it; the services read the limits when they open a mailbox" },
-    { "method": "PUT", "path": "/api/v1/accounts/{a}/plan", "auth": "admin", "request": { "plan": "string|null" }, "response": "AccountPlan", "status": 200, "note": "put the account on the plan, or on none with null" }
+    { "method": "PUT", "path": "/api/v1/accounts/{a}/plan", "auth": "admin", "request": { "plan": "string|null" }, "response": "AccountPlan", "status": 200, "note": "put the account on the plan, or on none with null" },
+    { "method": "GET", "path": "/api/v1/domains/{d}/hosts", "auth": "admin", "request": null, "response": "DomainHosts", "status": 200, "note": "the mail host and the admin host of the domain with where each stands (pending, dns_ok, ready); null when not set" },
+    { "method": "PUT", "path": "/api/v1/domains/{d}/hosts", "auth": "platform", "request": { "mail_host": "string (optional: absent leaves it, empty removes it)", "admin_host": "string (optional: absent leaves it, empty removes it)" }, "response": "DomainHosts", "status": 200, "note": "400 invalid for a name that is not a host name (two labels or more, not an address), the same for both roles or one of the platform's own; 409 conflict for a name another domain has" }
   ]
 }

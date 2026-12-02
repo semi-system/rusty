@@ -19,6 +19,8 @@ async fn a_platform_administrator_sets_the_two_hosts_and_a_domain_administrator_
     let put = root.mutate("PUT", "/api/v1/domains/one.test/hosts", Some(json!({ "mail_host": " Mail.One.TEST ", "admin_host": "admin.one.test" }))).await;
     assert_eq!(put.status, 200, "{}", put.body);
     assert_eq!(put.json(), json!({ "mail": { "host": "mail.one.test", "state": "pending" }, "admin": { "host": "admin.one.test", "state": "pending" } }));
+    conforms(&put.json(), "DomainHosts");
+    conforms(&put.json()["mail"], "DomainHost");
     assert_eq!(boss.get("/api/v1/domains/one.test/hosts").await.json(), put.json(), "the domain's own administrator reads them");
     assert_eq!(boss.mutate("PUT", "/api/v1/domains/one.test/hosts", Some(json!({ "mail_host": "x.one.test" }))).await.status, 403, "and may not change them");
     // A field that is absent is left as it is; an empty one removes the host.
