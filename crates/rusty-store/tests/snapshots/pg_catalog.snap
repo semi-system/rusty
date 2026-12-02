@@ -1322,7 +1322,7 @@ CREATE OR REPLACE FUNCTION public.rs_dav_after_delete()
  RETURNS trigger
  LANGUAGE plpgsql
  SECURITY DEFINER
- SET search_path TO 'public', 'pg_temp'
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
 AS $function$
 DECLARE
   rev bigint;

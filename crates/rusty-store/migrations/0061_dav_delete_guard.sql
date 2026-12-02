@@ -22,7 +22,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION rs_dav_after_delete() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+CREATE FUNCTION rs_dav_after_delete() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
   rev bigint;
 BEGIN
