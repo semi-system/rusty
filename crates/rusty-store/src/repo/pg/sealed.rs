@@ -54,6 +54,16 @@ impl SealedRepo for PgRepo {
         .map_err(map_db_error)
     }
 
+    async fn list_kind(&self, kind: &str, purpose: &str) -> Result<Vec<SealedRow>> {
+        let rows = sqlx::query(r(sql::LIST_KIND)).bind(kind).bind(purpose).fetch_all(self.store.pool()).await.map_err(map_db_error)?;
+        rows.iter()
+            .map(|x| -> std::result::Result<SealedRow, sqlx::Error> {
+                Ok(SealedRow { owner_kind: x.try_get(0)?, owner_id: x.try_get(1)?, purpose: x.try_get(2)?, key_id: x.try_get(3)?, sealed: x.try_get(4)?, created_at: x.try_get(5)?, updated_at: x.try_get(6)? })
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(map_db_error)
+    }
+
     async fn meta(&self, kind: &str, id: i64) -> Result<Vec<SealedMeta>> {
         let rows = sqlx::query(r(sql::META)).bind(kind).bind(id).fetch_all(self.store.pool()).await.map_err(map_db_error)?;
         rows.iter().map(meta).collect::<std::result::Result<Vec<_>, _>>().map_err(map_db_error)

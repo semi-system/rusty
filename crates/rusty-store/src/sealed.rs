@@ -93,6 +93,13 @@ impl SealedReader {
         SealedReader { repo }
     }
 
+    /// Every secret of an owner kind and purpose, ciphertext included, to be opened with `rusty-seal` (the owner id is part of what was sealed).
+    pub async fn list_kind(&self, kind: &str, purpose: &str) -> Result<Vec<SealedRow>> {
+        label(kind, "invalid owner kind")?;
+        label(purpose, "invalid purpose")?;
+        self.repo.list_kind(kind, purpose).await
+    }
+
     /// The sealed secret, ciphertext included, to be opened with `rusty-seal` for the same owner kind, id and purpose.
     pub async fn get(&self, kind: &str, id: i64, purpose: &str) -> Result<Option<SealedRow>> {
         label(kind, "invalid owner kind")?;

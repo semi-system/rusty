@@ -24,7 +24,28 @@ fn blocking_index(stmt: &str) -> Option<String> {
 /// The statements of a migration without comments, lower-cased, split at `;`.
 fn statements(sql: &str) -> Vec<String> {
     let no_comments: String = sql.lines().filter(|l| !l.trim_start().starts_with("--")).collect::<Vec<_>>().join("\n");
-    no_comments.split(';').map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()).filter(|s| !s.is_empty()).collect()
+    // A `;` inside a `$$ ... $$` body (a function) does not end the statement.
+    let mut out = Vec::new();
+    let (mut current, mut in_body) = (String::new(), false);
+    for (i, piece) in no_comments.split("$$").enumerate() {
+        if i > 0 {
+            current.push_str("$$");
+            in_body = !in_body;
+        }
+        if in_body {
+            current.push_str(piece);
+        } else {
+            let mut parts = piece.split(';').peekable();
+            while let Some(p) = parts.next() {
+                current.push_str(p);
+                if parts.peek().is_some() {
+                    out.push(std::mem::take(&mut current));
+                }
+            }
+        }
+    }
+    out.push(current);
+    out.into_iter().map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()).filter(|s| !s.is_empty()).collect()
 }
 
 /// Why this statement is not allowed in an additive migration, if it is not.
@@ -87,6 +108,10 @@ fn migrations_from_0034_declare_their_compatibility_and_additive_ones_only_add()
         }
         if !breaking {
             for s in &stmts {
+                // Defining a function changes no row: its body runs later, when a trigger fires.
+                if s.starts_with("create function") || s.starts_with("create or replace function") {
+                    continue;
+                }
                 // A constraint dropped and added again under the same name in the same file is a replacement (a CHECK widened to allow one more value): the old release keeps working. That it only widens is for the review.
                 if let Some(rest) = s.split("drop constraint ").nth(1) {
                     let cname = rest.split(';').next().unwrap_or("").trim();
