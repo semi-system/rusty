@@ -224,6 +224,11 @@ impl DavRepo for PgRepo {
         rows.iter().map(object).collect::<std::result::Result<Vec<_>, _>>().map_err(map_db_error)
     }
 
+    async fn object_by_uid(&self, account: AccountId, kind: &str, uid: &str) -> Result<Option<(i64, Object)>> {
+        let row = sqlx::query(r(sql::BY_UID)).bind(account.0).bind(kind).bind(uid).fetch_optional(self.store.pool()).await.map_err(map_db_error)?;
+        row.as_ref().map(|x| Ok((x.try_get::<i64, _>(11)?, object(x)?))).transpose().map_err(map_db_error)
+    }
+
     async fn purge_tombstones(&self) -> Result<u64> {
         let n: i64 = sqlx::query_scalar(r(sql::PURGE)).bind(TOMBSTONE_KEEP_SECS).fetch_one(self.store.pool()).await.map_err(map_db_error)?;
         Ok(u64::try_from(n).unwrap_or(0))

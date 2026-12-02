@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, type Api, type Folder, type Item, type Message } from './api';
 import { App } from './App';
@@ -57,6 +57,8 @@ function api(over: Partial<Api> = {}): Api {
     events: vi.fn().mockResolvedValue({ items: [], truncated: false }),
     importContacts: vi.fn().mockResolvedValue({ imported: 0, updated: 0, invalid: 0, duplicates: 0 }),
     createEvent: vi.fn().mockResolvedValue(undefined),
+    changeEvent: vi.fn().mockResolvedValue(undefined),
+    removeEvent: vi.fn().mockResolvedValue(undefined),
     settings: vi.fn().mockResolvedValue({ signature: 'Alice' }),
     saveSettings: vi.fn().mockImplementation(async (s: string) => ({ signature: s })),
     scripts: vi.fn().mockResolvedValue({ scripts: [], max_scripts: 10, max_bytes: 65536 }),
@@ -214,6 +216,74 @@ describe('the webmail page', () => {
     await vi.waitFor(() => expect(createEvent).toHaveBeenCalledTimes(1));
     const midnight = Date.UTC(2030, 4, 6) / 1000;
     expect(createEvent).toHaveBeenCalledWith({ summary: 'Holiday', location: '', start: midnight, end: midnight + 86400, all_day: true });
+  });
+
+  describe('changing and removing an event of the agenda', () => {
+    const item = (over: Record<string, unknown>) => ({ uid: 'u1', summary: 'Dentist', location: 'Old place', start: Date.UTC(2030, 4, 6, 10, 0) / 1000, end: Date.UTC(2030, 4, 6, 11, 0) / 1000, all_day: false, utc: true, tzid: null, unexpanded: false, recurring: false, calendar: 'default', ...over });
+    const open = async (items: unknown[], extra: Record<string, unknown> = {}) => {
+      const events = vi.fn().mockResolvedValue({ items, truncated: false });
+      const a = api({ me: vi.fn().mockResolvedValue({ address: 'alice@one.test', csrf: 'tok' }), events, ...extra });
+      render(() => <App api={a} />);
+      fireEvent.click(await screen.findByText(en['folder.agenda']));
+      await screen.findByText(items.length === 0 ? en['agenda.empty'] : 'Dentist');
+      return { a, events };
+    };
+
+    it('sends only the fields that were changed', async () => {
+      const changeEvent = vi.fn().mockResolvedValue(undefined);
+      const { events } = await open([item({})], { changeEvent });
+      fireEvent.click(screen.getByRole('button', { name: en['agenda.edit'] }));
+      const form = within(screen.getByRole('form', { name: en['agenda.editTitle'].replace('{title}', 'Dentist') }));
+      fireEvent.input(form.getByLabelText(en['agenda.what']), { target: { value: 'Dentist, 2nd visit' } });
+      fireEvent.submit(form.getByLabelText(en['agenda.what']).closest('form') as HTMLFormElement);
+      await vi.waitFor(() => expect(changeEvent).toHaveBeenCalledTimes(1));
+      expect(changeEvent).toHaveBeenCalledWith({ uid: 'u1', summary: 'Dentist, 2nd visit' });
+      await vi.waitFor(() => expect(events).toHaveBeenCalledTimes(2));
+    });
+
+    it('sends the new time as UTC seconds when the day or the hours changed', async () => {
+      const changeEvent = vi.fn().mockResolvedValue(undefined);
+      await open([item({})], { changeEvent });
+      fireEvent.click(screen.getByRole('button', { name: en['agenda.edit'] }));
+      const form = within(screen.getByRole('form', { name: en['agenda.editTitle'].replace('{title}', 'Dentist') }));
+      fireEvent.input(form.getByLabelText(en['agenda.date']), { target: { value: '2030-05-07' } });
+      fireEvent.input(form.getByLabelText(en['agenda.from']), { target: { value: '14:00' } });
+      fireEvent.input(form.getByLabelText(en['agenda.until']), { target: { value: '15:30' } });
+      fireEvent.submit(form.getByLabelText(en['agenda.what']).closest('form') as HTMLFormElement);
+      await vi.waitFor(() => expect(changeEvent).toHaveBeenCalledTimes(1));
+      const start = Math.floor(new Date('2030-05-07T14:00').getTime() / 1000);
+      expect(changeEvent).toHaveBeenCalledWith({ uid: 'u1', start, end: start + 5400, all_day: false });
+    });
+
+    it('asks before it removes and removes by the uid', async () => {
+      const removeEvent = vi.fn().mockResolvedValue(undefined);
+      const { events } = await open([item({})], { removeEvent });
+      fireEvent.click(screen.getByRole('button', { name: en['agenda.delete'] }));
+      expect(screen.getByText(en['agenda.deleteAsk'].replace('{title}', 'Dentist'))).toBeTruthy();
+      expect(removeEvent).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: en['agenda.deleteYes'] }));
+      await vi.waitFor(() => expect(removeEvent).toHaveBeenCalledWith('u1'));
+      await vi.waitFor(() => expect(events).toHaveBeenCalledTimes(2));
+    });
+
+    it('does not offer to change or remove an event of a series, and keeps the time of an event with a zone out of the form', async () => {
+      await open([item({ uid: 's', summary: 'Dentist', recurring: true })]);
+      expect(screen.queryByRole('button', { name: en['agenda.edit'] })).toBeNull();
+      expect(screen.queryByRole('button', { name: en['agenda.delete'] })).toBeNull();
+      expect(screen.getByText(en['agenda.seriesNote'])).toBeTruthy();
+    });
+
+    it('lets the title of an event with a zone change but not its time', async () => {
+      const changeEvent = vi.fn().mockResolvedValue(undefined);
+      await open([item({ utc: false, tzid: 'Europe/Berlin' })], { changeEvent });
+      fireEvent.click(screen.getByRole('button', { name: en['agenda.edit'] }));
+      const form = within(screen.getByRole('form', { name: en['agenda.editTitle'].replace('{title}', 'Dentist') }));
+      expect(form.queryByLabelText(en['agenda.from'])).toBeNull();
+      expect(form.getByText(en['agenda.zoneNote'])).toBeTruthy();
+      fireEvent.input(form.getByLabelText(en['agenda.where']), { target: { value: 'New place' } });
+      fireEvent.submit(form.getByLabelText(en['agenda.what']).closest('form') as HTMLFormElement);
+      await vi.waitFor(() => expect(changeEvent).toHaveBeenCalledWith({ uid: 'u1', location: 'New place' }));
+    });
   });
 
   it('offers the contacts as a .vcf download from the settings', async () => {

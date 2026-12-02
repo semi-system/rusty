@@ -31,6 +31,8 @@ pub struct Occurrence {
     pub tzid: Option<String>,
     /// The event repeats by a rule this module does not expand: this is its first occurrence only.
     pub unexpanded: bool,
+    /// The event is part of a series (a rule, extra dates, or the override of one occurrence): a change to it is a change to a series, which a view that edits single events does not offer.
+    pub recurring: bool,
 }
 
 fn civil_from_days(z: i64) -> (i64, i64, i64) {
@@ -272,9 +274,9 @@ fn length(e: &Event<'_>) -> i64 {
     if e.all_day { 86_400 } else { 0 }
 }
 
-fn occurrence(e: &Event<'_>, start: i64, len: i64, unexpanded: bool) -> Occurrence {
+fn occurrence(e: &Event<'_>, start: i64, len: i64, unexpanded: bool, recurring: bool) -> Occurrence {
     let text = |n: &str| e.c.prop(n).map(|p| unescape(&p.value)).unwrap_or_default();
-    Occurrence { uid: text("UID"), summary: text("SUMMARY"), location: text("LOCATION"), start, end: start + len, all_day: e.all_day, utc: e.utc, tzid: e.tzid.clone(), unexpanded }
+    Occurrence { uid: text("UID"), summary: text("SUMMARY"), location: text("LOCATION"), start, end: start + len, all_day: e.all_day, utc: e.utc, tzid: e.tzid.clone(), unexpanded, recurring }
 }
 
 /// The occurrences of the events of one calendar object (its text) that meet `[from, to)` (seconds since the epoch, UTC), sorted by start, at most `limit`. A text that is not a calendar has none.
@@ -293,7 +295,7 @@ pub fn occurrences(text: &str, from: i64, to: i64, limit: usize) -> Vec<Occurren
             None => vec![m.start.secs],
             Some(None) => {
                 if meets(m.start.secs, len) {
-                    out.push(occurrence(m, m.start.secs, len, true));
+                    out.push(occurrence(m, m.start.secs, len, true, true));
                 }
                 continue;
             }
@@ -313,7 +315,7 @@ pub fn occurrences(text: &str, from: i64, to: i64, limit: usize) -> Vec<Occurren
             let uid = m.c.prop("UID").map(|p| p.value.as_str());
             let replaced = overrides.iter().any(|o| o.c.prop("UID").map(|p| p.value.as_str()) == uid && o.c.prop("RECURRENCE-ID").and_then(|p| parse_moment(&p.value)).is_some_and(|r| r.secs == s));
             if !replaced && meets(s, len) {
-                out.push(occurrence(m, s, len, false));
+                out.push(occurrence(m, s, len, false, rrule.is_some() || m.c.prop("RDATE").is_some()));
             }
         }
     }
@@ -321,7 +323,7 @@ pub fn occurrences(text: &str, from: i64, to: i64, limit: usize) -> Vec<Occurren
         let len = length(o);
         let slack = if o.utc || o.all_day { 0 } else { ZONE_SLACK };
         if o.start.secs < to + slack && (o.start.secs + len > from - slack || (len == 0 && o.start.secs >= from - slack)) {
-            out.push(occurrence(o, o.start.secs, len, false));
+            out.push(occurrence(o, o.start.secs, len, false, true));
         }
     }
     out.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.uid.cmp(&b.uid)));
@@ -407,6 +409,7 @@ mod tests {
     fn a_rule_that_never_ends_is_cut_by_the_window_and_the_limit() {
         let t = ev("DTSTART:20240101T080000Z\r\nRRULE:FREQ=DAILY\r\n");
         assert_eq!(occurrences(&t, day(2024, 6, 1), day(2024, 6, 8), 100).len(), 7);
+        assert!(occurrences(&t, day(2024, 6, 1), day(2024, 6, 8), 100).iter().all(|o| o.recurring), "every occurrence of a rule is part of a series");
         assert_eq!(occurrences(&t, day(2024, 6, 1), day(2030, 1, 1), 5).len(), 5);
     }
 
