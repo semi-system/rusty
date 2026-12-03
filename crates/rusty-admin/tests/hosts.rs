@@ -136,3 +136,34 @@ async fn a_certificate_uploaded_for_a_host_is_checked_sealed_kept_and_can_be_tak
     assert!(r.outbound.repos().sealed.get(rusty_svc::HOST_CERT_KIND, id, rusty_svc::HOST_CERT_PURPOSE).await.unwrap().is_none());
     assert_eq!(boss.mutate("DELETE", path, None).await.status, 404);
 }
+
+#[tokio::test]
+async fn a_domains_admin_host_serves_its_own_administrators_and_nobody_else() {
+    let r = rig().await;
+    make_admin(&r, "root@home.test", false).await;
+    make_admin(&r, "boss@one.test", true).await;
+    make_admin(&r, "eve@two.test", true).await;
+    let root = Client::sign_in(r.addr, "root@home.test").await;
+    assert_eq!(root.mutate("PUT", "/api/v1/domains/one.test/hosts", Some(json!({ "admin_host": "admin.one.test" }))).await.status, 200);
+
+    const HOST: &str = "admin.one.test";
+    const THERE: &str = "https://admin.one.test";
+    let sign_in = |address: &'static str, origin: &'static str, host: &'static str| async move {
+        let body = json!({ "address": address, "password": PW }).to_string();
+        send(r.addr, "POST", "/api/v1/session", &[("Content-Type", "application/json"), ("Origin", origin), ("Host", host)], &body).await
+    };
+    let own = sign_in("boss@one.test", THERE, HOST).await;
+    assert_eq!(own.status, 200, "{}", own.body);
+    // The platform administrator and another domain's get the answer of a wrong password, and no session.
+    for other in ["root@home.test", "eve@two.test"] {
+        let refused = sign_in(other, THERE, HOST).await;
+        assert_eq!((refused.status, refused.body.contains("unauthorized")), (401, true), "{other}: {}", refused.body);
+        assert!(!refused.head.to_ascii_lowercase().contains("set-cookie"), "{other}");
+    }
+    assert_eq!(sign_in("boss@one.test", "https://evil.test", HOST).await.status, 403, "another origin");
+    // A session made on the platform's admin host is not good on the domain's, however it got there.
+    let on_platform = send(r.addr, "GET", "/api/v1/session", &[("Cookie", root.cookie.as_str()), ("Host", HOST)], "").await;
+    assert_eq!(on_platform.status, 401);
+    assert_eq!(send(r.addr, "GET", "/api/v1/session", &[("Cookie", root.cookie.as_str()), ("Host", "Admin.One.Test.:443")], "").await.status, 401, "however the name is written");
+    assert_eq!(root.get("/api/v1/session").await.status, 200, "and is still good where it was made");
+}

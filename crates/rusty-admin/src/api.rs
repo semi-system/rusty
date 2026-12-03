@@ -10,7 +10,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use rusty_core::Error;
+use rusty_core::{DomainId, Error};
 use rusty_directory::{parse_address, Directory};
 use rusty_http::cookie::{clear_cookie, session_cookie};
 use rusty_http::guard::{guard_mutation, is_json, origin_ok};
@@ -94,6 +94,8 @@ pub struct AdminApp {
     pub public_origin: String,
     /// Other origins the admin web is reached by (`[admin] extra_origins`).
     pub extra_origins: Vec<String>,
+    /// The host names of the domains (docs/design-tenant-hosts.md, section 7): a domain's admin host serves that domain's administrators only.
+    pub hosts: Option<Arc<dyn rusty_store::HostsRepo>>,
     pub session_cfg: SessionConfig,
     pub services: Option<Services>,
     /// Serialises the setup, so two requests cannot both make a first administrator.
@@ -102,7 +104,7 @@ pub struct AdminApp {
 
 impl AdminApp {
     pub fn new(auth: AdminAuth, directory: Directory, admins: AdminStore, setup: Option<SetupGate>, public_origin: &str, session_cfg: SessionConfig) -> AdminApp {
-        AdminApp { auth, directory, admins, setup, live: crate::live::Hub::new(), public_origin: public_origin.to_owned(), extra_origins: Vec::new(), session_cfg, services: None, setup_lock: tokio::sync::Mutex::new(()) }
+        AdminApp { auth, directory, admins, setup, live: crate::live::Hub::new(), public_origin: public_origin.to_owned(), extra_origins: Vec::new(), hosts: None, session_cfg, services: None, setup_lock: tokio::sync::Mutex::new(()) }
     }
 
     /// Tell the streams about `topics` when `resp` says the change was made (a `2xx`).
@@ -131,9 +133,36 @@ impl AdminApp {
         self
     }
 
+    pub fn with_hosts(mut self, hosts: Arc<dyn rusty_store::HostsRepo>) -> AdminApp {
+        self.hosts = Some(hosts);
+        self
+    }
+
     pub fn with_services(mut self, services: Services) -> AdminApp {
         self.services = Some(services);
         self
+    }
+
+    /// The domain whose admin host a request came in on (its `Host`), `None` on the platform's own names and on a name that is nobody's. A database that cannot answer refuses (`503`): never read
+    /// as "the platform".
+    pub async fn tenant_of(&self, req: &Request) -> Result<Option<DomainId>, Response> {
+        let (Some(hosts), Some(name)) = (self.hosts.as_ref(), host_name(req)) else { return Ok(None) };
+        let own = std::iter::once(&self.public_origin).chain(&self.extra_origins).any(|o| o.strip_prefix("https://").map(|r| r.split(':').next().unwrap_or(r)) == Some(name.as_str()));
+        if own {
+            return Ok(None);
+        }
+        match hosts.by_host(&name).await {
+            Ok(row) => Ok(row.filter(|r| r.kind == "admin").map(|r| r.domain)),
+            Err(_) => Err(error(503, "busy")),
+        }
+    }
+
+    /// The origin a request is compared with: on a domain's admin host, that host's own; else a configured one.
+    fn origin_for(&self, req: &Request, tenant: Option<DomainId>) -> String {
+        match (tenant, host_name(req)) {
+            (Some(_), Some(name)) => format!("https://{name}"),
+            _ => rusty_http::guard::pick_origin(req, &self.public_origin, &self.extra_origins).to_owned(),
+        }
     }
 
     /// The signed-in administrator of a request. `Err` is the response to send: `401 unauthorized` (no or ended session), `503 busy` (a store
@@ -145,14 +174,26 @@ impl AdminApp {
             Err(_) => return Err(error(503, "busy")),
         };
         let Some((session, principal)) = found else { return Err(error(401, "unauthorized")) };
+        // On a domain's admin host, that domain's administrators and nobody else (a platform administrator uses the platform's own admin host).
+        let tenant = self.tenant_of(req).await?;
+        if tenant.is_some_and(|d| principal.scope != Scope::Domain(d)) {
+            return Err(error(401, "unauthorized"));
+        }
         if !principal.may(req.method.as_str(), &req.path) {
             return Err(error(403, "forbidden"));
         }
         if mutating {
-            guard_mutation(req, rusty_http::guard::pick_origin(req, &self.public_origin, &self.extra_origins), &session.csrf).map_err(no_store)?;
+            guard_mutation(req, &self.origin_for(req, tenant), &session.csrf).map_err(no_store)?;
         }
         Ok((session, principal))
     }
+}
+
+/// The name of the `Host` header, without a port or a final dot, in lower case.
+fn host_name(req: &Request) -> Option<String> {
+    let h = req.headers.get("host")?;
+    let name = h.rsplit_once(':').filter(|(_, p)| p.bytes().all(|b| b.is_ascii_digit())).map_or(h, |(n, _)| n);
+    Some(name.trim_end_matches('.').to_ascii_lowercase())
 }
 
 fn no_store(r: Response) -> Response {
@@ -224,8 +265,8 @@ fn with_cookie(r: Response, id: &str, cfg: &SessionConfig) -> Response {
     }
 }
 
-fn pre_auth_guard(app: &AdminApp, req: &Request) -> Result<(), Response> {
-    if !origin_ok(req, rusty_http::guard::pick_origin(req, &app.public_origin, &app.extra_origins)) {
+fn pre_auth_guard(app: &AdminApp, req: &Request, tenant: Option<DomainId>) -> Result<(), Response> {
+    if !origin_ok(req, &app.origin_for(req, tenant)) {
         return Err(error(403, "forbidden"));
     }
     if !is_json(req) {
@@ -235,7 +276,11 @@ fn pre_auth_guard(app: &AdminApp, req: &Request) -> Result<(), Response> {
 }
 
 async fn sign_in(app: &AdminApp, req: Request) -> Response {
-    if let Err(r) = pre_auth_guard(app, &req) {
+    let tenant = match app.tenant_of(&req).await {
+        Ok(t) => t,
+        Err(r) => return r,
+    };
+    if let Err(r) = pre_auth_guard(app, &req, tenant) {
         return r;
     }
     let b: SignInBody = match body(&req) {
@@ -248,6 +293,13 @@ async fn sign_in(app: &AdminApp, req: Request) -> Response {
     match app.auth.sign_in(req.peer.addr.ip(), &b.address, &b.password).await {
         Ok((id, s)) => {
             let scope = s.domain_id().map_or(Scope::Platform, Scope::Domain);
+            // The same answer as a wrong password: which domain an account administers is not said on another domain's host.
+            if tenant.is_some_and(|d| scope != Scope::Domain(d)) {
+                return match app.auth.sign_out(&id).await {
+                    Ok(()) => error(401, "unauthorized"),
+                    Err(_) => error(503, "busy"),
+                };
+            }
             with_cookie(json(200, &me(&s, scope)), &id, &app.session_cfg)
         }
         Err(SignInError::Throttled { retry_after_secs }) => error(429, "throttled").with_header("retry-after", retry_after_secs.max(1).to_string()),
@@ -296,7 +348,7 @@ async fn setup_state(app: &AdminApp, _req: Request) -> Response {
 }
 
 async fn setup(app: &AdminApp, req: Request) -> Response {
-    if let Err(r) = pre_auth_guard(app, &req) {
+    if let Err(r) = pre_auth_guard(app, &req, None) {
         return r;
     }
     let gate = match setup_open(app).await {
