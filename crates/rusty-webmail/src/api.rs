@@ -179,9 +179,26 @@ pub struct WebmailApp {
     pub public_origin: String,
     /// Other origins it is reached by (`[webmail] extra_origins`).
     pub extra_origins: Vec<String>,
+    /// The host names of the domains (docs/design-tenant-hosts.md): the webmail is reached by each domain's mail host too.
+    pub hosts: Arc<dyn rusty_store::HostsRepo>,
 }
 
 impl WebmailApp {
+    /// The origin a request is to be compared with: a configured one, or `https://<name>` when the request came in on that name (its `Host`) and the name is the mail host of a domain. Anything else, a
+    /// database that does not answer included, leaves the configured origin, so the request is refused as before.
+    async fn origin_for(&self, req: &Request) -> String {
+        let known = pick_origin(req, &self.public_origin, &self.extra_origins);
+        if req.headers.get("origin") == Some(known) {
+            return known.to_owned();
+        }
+        let (Some(origin), Some(host)) = (req.headers.get("origin"), req.headers.get("host")) else { return known.to_owned() };
+        let name = host.strip_suffix(":443").unwrap_or(host).to_ascii_lowercase();
+        if origin.strip_prefix("https://") == Some(name.as_str()) && matches!(self.hosts.by_host(&name).await, Ok(Some(row)) if row.kind == "mail") {
+            return origin.to_owned();
+        }
+        known.to_owned()
+    }
+
     /// The session and the account of a request; for a state-changing request the Origin, JSON and CSRF token checks too.
     pub async fn require(&self, req: &Request, mutating: bool) -> std::result::Result<Session, Response> {
         let Some(id) = req.cookie(COOKIE) else { return Err(error(401, "unauthorized")) };
@@ -191,7 +208,7 @@ impl WebmailApp {
             Err(_) => return Err(error(503, "busy")),
         };
         if mutating {
-            guard_mutation(req, pick_origin(req, &self.public_origin, &self.extra_origins), &session.csrf).map_err(no_store)?;
+            guard_mutation(req, &self.origin_for(req).await, &session.csrf).map_err(no_store)?;
         }
         Ok(session)
     }
@@ -229,8 +246,8 @@ fn me(s: &Session) -> Me<'_> {
     Me { address: &s.address, csrf: &s.csrf }
 }
 
-fn pre_auth_guard(app: &WebmailApp, req: &Request) -> std::result::Result<(), Response> {
-    if !origin_ok(req, pick_origin(req, &app.public_origin, &app.extra_origins)) {
+async fn pre_auth_guard(app: &WebmailApp, req: &Request) -> std::result::Result<(), Response> {
+    if !origin_ok(req, &app.origin_for(req).await) {
         return Err(error(403, "forbidden"));
     }
     if !is_json(req) {
@@ -240,7 +257,7 @@ fn pre_auth_guard(app: &WebmailApp, req: &Request) -> std::result::Result<(), Re
 }
 
 async fn sign_in(app: &WebmailApp, req: Request) -> Response {
-    if let Err(r) = pre_auth_guard(app, &req) {
+    if let Err(r) = pre_auth_guard(app, &req).await {
         return r;
     }
     let Ok(b) = serde_json::from_slice::<SignInBody>(&req.body) else { return error(400, "invalid") };
