@@ -68,7 +68,7 @@ frontend submission_in
     default_backend be_submission
 
 frontend smtps_in
-#ACME     bind :465 ssl crt "@certs/mail.pem"
+#ACME     bind :465 ssl crt "@certs/mail.pem"@HOSTS_CRT@
 #SELF     bind :465 ssl crt /var/lib/haproxy/certs/mail.pem
     default_backend be_smtps
 
@@ -77,7 +77,7 @@ frontend imap_in
     default_backend be_imap
 
 frontend imaps_in
-#ACME     bind :993 ssl crt "@certs/mail.pem"
+#ACME     bind :993 ssl crt "@certs/mail.pem"@HOSTS_CRT@
 #SELF     bind :993 ssl crt /var/lib/haproxy/certs/mail.pem
     default_backend be_imaps
 
@@ -92,7 +92,7 @@ frontend sieve_in
     default_backend be_sieve
 
 frontend pop3s_in
-#ACME     bind :995 ssl crt "@certs/mail.pem"
+#ACME     bind :995 ssl crt "@certs/mail.pem"@HOSTS_CRT@
 #SELF     bind :995 ssl crt /var/lib/haproxy/certs/mail.pem
     default_backend be_pop3s
 
@@ -101,7 +101,7 @@ frontend pop3s_in
 # own `autodiscover.<domain>` has no certificate here: Outlook then follows the `_autodiscover._tcp.<domain>` SRV record to the mail host (docs/first-mail.md).
 frontend admin_https
     mode http
-#ACME     bind :443 ssl crt "@certs/admin.pem" crt "@certs/mail.pem"@WEBMAIL_CRT@ alpn h2,http/1.1
+#ACME     bind :443 ssl crt "@certs/admin.pem" crt "@certs/mail.pem"@WEBMAIL_CRT@@HOSTS_CRT@ alpn h2,http/1.1
 #SELF     bind :443 ssl crt /var/lib/haproxy/certs/admin.pem crt /var/lib/haproxy/certs/mail.pem@WEBMAIL_CRT@ alpn h2,http/1.1
     timeout http-request 10s
 #WEBMAIL     acl webmail_host hdr(host),lower,field(1,:) -m str @WEBMAIL_HOST@

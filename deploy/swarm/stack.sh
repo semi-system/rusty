@@ -243,6 +243,8 @@ conf_haproxy() {
       if [ "$TLS_MODE" = acme ]; then wm_crt=' crt "@certs/webmail.pem"'; else wm_crt=' crt /var/lib/haproxy/certs/webmail.pem'; fi
     fi
   fi
+  local hosts_crt=""
+  ! hosts_served || hosts_crt=" crt /var/lib/haproxy/hosts"
   local hosts_keep="/^#HOSTS /d" platform="" redirect="" h
   if [ "$ACME_HOSTS" = 1 ]; then
     hosts_keep="s|^#HOSTS ||"
@@ -252,7 +254,7 @@ conf_haproxy() {
   fi
   local dav_keep="/^#DAV /d"
   [ "$DAV" != 1 ] || dav_keep="s|^#DAV ||"
-  sed -e "$hosts_keep" -e "s|@PLATFORM_ONLY@|$platform|g" -e "s|@CHALLENGE_STAYS@|$redirect|g" -e "$dav_keep" -e "$wm_own" -e "$wm_keep" -e "s|@WEBMAIL_CRT@|$wm_crt|g" -e "s|@WEBMAIL_HOST@|${WEBMAIL_HOST:-}|g" -e "/^${drop}/d" -e "s|^${keep}||" \
+  sed -e "$hosts_keep" -e "s|@PLATFORM_ONLY@|$platform|g" -e "s|@CHALLENGE_STAYS@|$redirect|g" -e "s|@HOSTS_CRT@|$hosts_crt|g" -e "$dav_keep" -e "$wm_own" -e "$wm_keep" -e "s|@WEBMAIL_CRT@|$wm_crt|g" -e "s|@WEBMAIL_HOST@|${WEBMAIL_HOST:-}|g" -e "/^${drop}/d" -e "s|^${keep}||" \
       -e "$([ "$ADMIN_PROXY" = 1 ] || echo '/server-template admin/s/ send-proxy-v2//')" \
       -e 's/\(server-template [a-z-]* [0-9]-[0-9]\) \([a-z-]*\):/\1 tasks.\2:/' \
       -e "s|@MAIL_HOST@|$MAIL_HOST|g" -e "s|@ADMIN_HOST@|$ADMIN_HOST|g" -e "s|@ADMIN_ALLOW@|$allow|g" -e "s|@CONTACT@|${CONTACT:-}|g" -e "s|@ACME_DIRECTORY@|$dir|g" \
@@ -451,7 +453,7 @@ cmd_prepare_configs() {
   local d="$STATE_DIR/stack/etc" s
   mkdir -p "$d"; chmod 0700 "$STATE_DIR/stack" "$d"
   gen_limits
-  for s in smtp_in submission imap outbound gc admin ${WEBMAIL_HOST:+webmail} $([ "$DAV" != 1 ] || echo dav) $([ "$ACME_HOSTS" != 1 ] || echo acme) ${DNS_NAME_SERVERS:+dns} migrate; do
+  for s in smtp_in submission imap outbound gc admin ${WEBMAIL_HOST:+webmail} $([ "$DAV" != 1 ] || echo dav) $([ "$ACME_HOSTS" != 1 ] || echo acme) $(! hosts_served || echo certs) ${DNS_NAME_SERVERS:+dns} migrate; do
     ( umask 077; "conf_$s" | edge_hosts_filter > "$d/$s.toml" )
     ensure_config "$s" "$d/$s.toml"
   done
@@ -495,7 +497,7 @@ load_names() {
   { [ -z "$WEBMAIL_OWN_HOST" ] || [ "$TLS_MODE" != self ] || ! haproxy_is_edge; } || need_s="$need_s edge_webmail_pem"
   [ -z "$WEBMAIL_HOST" ] || need_s="$need_s webmail_totp"
   [ "$DB_IN_STACK" != 1 ] || need_s="$need_s pg_postgres db_server_crt db_server_key"
-  need_c="smtp_in submission imap outbound gc admin ${WEBMAIL_HOST:+webmail} $([ "$DAV" != 1 ] || echo "dav ")$([ "$ACME_HOSTS" != 1 ] || echo "acme ")${DNS_NAME_SERVERS:+dns }migrate"
+  need_c="smtp_in submission imap outbound gc admin ${WEBMAIL_HOST:+webmail} $([ "$DAV" != 1 ] || echo "dav ")$([ "$ACME_HOSTS" != 1 ] || echo "acme ")$(! hosts_served || echo "certs ")${DNS_NAME_SERVERS:+dns }migrate"
   ! haproxy_is_edge || need_c="$need_c haproxy"
   local t k
   [ "$DB_IN_STACK" != 1 ] || need_c="$need_c pg_hba"
@@ -609,6 +611,8 @@ gen_stack() {
         # The account key and the certificates the edge keeps live in a volume on the Manager; the runtime socket (cert sync reads the certificate from it) is a tmpfs.
         printf '      - edgedata:/var/lib/haproxy\n      - type: tmpfs\n        target: /run/ha\n        tmpfs: { mode: 1777 }\n'
       fi
+      # The directory of the host certificates must exist before HAProxy reads its configuration.
+      ! hosts_served || printf '    command: [sh, -c, "mkdir -p /var/lib/haproxy/hosts && exec docker-entrypoint.sh haproxy -f /usr/local/etc/haproxy/haproxy.cfg"]\n'
       printf '    sysctls: { net.ipv4.ip_unprivileged_port_start: 0 }\n    ports:\n'
       local p
       local ports="25 80 110 143 443 465 587 993 995 4190"
@@ -700,6 +704,47 @@ gen_externals_for_migrate() {
   for k in pg_app pg_migrator pg_gc s3_access s3_secret; do printf '  %s: { external: true }\n' "${SECRET_NAME[$k]}"; done
   printf 'configs:\n  %s: { external: true }\n' "${CONFIG_NAME[migrate]}"
   [ -z "${CONFIG_NAME[db_ca]:-}" ] || printf '  %s: { external: true }\n' "${CONFIG_NAME[db_ca]}"
+}
+
+# ---- the certificates of the other host names (ACME_HOSTS=1) -------------------------------------------------------------------------------------------------------------------------------
+# HAProxy loads them from a directory in its volume. A one-shot job (`rustyctl certs export`, the gc role and the unsealing key) writes it, and a reload (SIGUSR2, no connection is dropped) takes it.
+hosts_served() { [ "$ACME_HOSTS" = 1 ] && [ "$TLS_MODE" = acme ] && haproxy_is_edge; }
+conf_certs() { head_common; blk_unseal; blk_store gc; }
+gen_certs_stack() {
+  load_names
+  # As the user of HAProxy (99): the directory and the files are its own.
+  printf 'version: "3.9"\nservices:\n  certs:\n    image: %s\n    user: "99:99"\n    entrypoint: [/usr/local/bin/rustyctl]\n    command: [--config, /etc/rusty/certs.toml, certs, export, /var/lib/haproxy/hosts]\n    read_only: true\n    cap_drop: [ALL]\n' "$(rusty_image "")"
+  y_hosts
+  printf '    volumes:\n      - edgedata:/var/lib/haproxy\n    deploy:\n      mode: replicated-job\n      restart_policy: { condition: none }\n      placement:\n        constraints: ["node.role == manager"]\n    secrets:\n'
+  y_secret pg_gc pg_gc 99
+  y_secret unseal_key /etc/rusty-keys/unseal.key 99
+  printf '    configs:\n'
+  y_config certs /etc/rusty/certs.toml
+  [ -z "${CONFIG_NAME[db_ca]:-}" ] || y_config db_ca /etc/rusty/db-ca.pem
+  printf '    networks: [backend]\nvolumes:\n  edgedata: { external: true, name: %s_edgedata }\n' "$STACK_NAME"
+  if [ "$DB_IN_STACK" = 1 ]; then printf 'networks:\n  backend: { external: true, name: %s_backend }\n' "$STACK_NAME"; else printf 'networks:\n  backend: { driver: overlay, attachable: true }\n'; fi
+  printf 'secrets:\n  %s: { external: true }\n  %s: { external: true }\n' "${SECRET_NAME[pg_gc]}" "${SECRET_NAME[unseal_key]}"
+  printf 'configs:\n  %s: { external: true }\n' "${CONFIG_NAME[certs]}"
+  [ -z "${CONFIG_NAME[db_ca]:-}" ] || printf '  %s: { external: true }\n' "${CONFIG_NAME[db_ca]}"
+}
+cmd_certs_hosts() { # EDGE-CONTAINER
+  local stack=rustycerts state="" _
+  gen_certs_stack > "$STATE_DIR/stack/certs.yaml"
+  sw stack rm "$stack" >/dev/null 2>&1 || true
+  for _ in $(seq 1 30); do [ -z "$(sw service ls --filter "label=com.docker.stack.namespace=$stack" -q)" ] && break; sleep 1; done
+  sw stack deploy --with-registry-auth -c - "$stack" < "$STATE_DIR/stack/certs.yaml" >/dev/null || return 1
+  for _ in $(seq 1 60); do
+    state="$(sw service ps "${stack}_certs" --format '{{.CurrentState}}' 2>/dev/null | head -1)"
+    case "$state" in Complete*|Failed*|Rejected*) break ;; esac
+    sleep 2
+  done
+  case "$state" in
+    Complete*) ;;
+    *) echo "certs sync: the export of the host certificates did not finish ($state):" >&2; sw service logs "${stack}_certs" 2>&1 | tail -10 >&2; sw stack rm "$stack" >/dev/null 2>&1 || true; return 1 ;;
+  esac
+  sw stack rm "$stack" >/dev/null 2>&1 || true
+  sw kill --signal USR2 "$1" >/dev/null || { echo "certs sync: the edge could not be told to reload" >&2; return 1; }
+  echo "certs sync: the edge serves the certificates of the other host names"
 }
 
 # ---- migrate and deploy ------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -963,6 +1008,7 @@ cmd_certs_sync() {
     fi
     rm -f "$dir/$name.acme.key.new" "$dir/$name.acme.crt.new" "$dir/$name.acme.pem.new"
   done
+  ! hosts_served || cmd_certs_hosts "$c" || return 1
   if [ "$s3_changed" = 1 ] && [ "$EDGE" = prost-pilot ]; then sw service update --force --detach=false "${STACK_NAME}_edge-prost" >/dev/null 2>&1 || echo "certs sync: the Prost pilot could not be restarted onto the new certificate" >&2; fi
   if [ "$changed" = 1 ]; then echo "certs sync: a new certificate for $MAIL_HOST; the mail services move onto it"; cmd_deploy; else echo "certs sync: the certificates are current"; fi
 }
@@ -987,7 +1033,10 @@ cmd_certs_install_timer() {
   [ "$(id -u)" = 0 ] || s="sudo -n"
   self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"; env_file="$(cd "$(dirname "$ENV_FILE")" && pwd)/$(basename "$ENV_FILE")"
   printf '[Unit]\nDescription=Rusty swarm: certificates from the edge to the mail services\n\n[Service]\nType=oneshot\nEnvironment=HOME=%s\nExecStart=%s --env %s certs sync\n' "$HOME" "$self" "$env_file" | $s tee "$unit.service" >/dev/null
-  printf '[Unit]\nDescription=Rusty swarm: certificate sync every six hours\n\n[Timer]\nOnCalendar=*-*-* 00/6:17:00\nPersistent=true\nRandomizedDelaySec=600\n\n[Install]\nWantedBy=timers.target\n' | $s tee "$unit.timer" >/dev/null
+  # With the certificates of other host names (ACME_HOSTS=1) a new one must not wait six hours to be served.
+  local when="*-*-* 00/6:17:00"
+  ! hosts_served || when="*-*-* *:17:00"
+  printf '[Unit]\nDescription=Rusty swarm: certificate sync every six hours\n\n[Timer]\nOnCalendar=%s\nPersistent=true\nRandomizedDelaySec=600\n\n[Install]\nWantedBy=timers.target\n' "$when" | $s tee "$unit.timer" >/dev/null
   $s systemctl daemon-reload && $s systemctl enable --now rusty-swarm-certs.timer >/dev/null
   echo "certs install-timer: rusty-swarm-certs.timer runs 'certs sync' every six hours"
 }
