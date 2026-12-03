@@ -215,6 +215,20 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
                 return 1;
             }
         };
+        if let rusty_ctl::Command::CertsExport { dir } = &parsed.command {
+            let done = export_certs(&cfg, &store, dir).await;
+            let _ = store.close().await;
+            return match done {
+                Ok(n) => {
+                    println!("{}", if parsed.json { serde_json::json!({ "certificates": n }).to_string() } else { format!("certificates written: {n}") });
+                    0
+                }
+                Err(e) => {
+                    eprintln!("{prog}: cannot export the certificates: {e}");
+                    1
+                }
+            };
+        }
         let dns = rusty_store::DnsStore::with_repo(store.repos().dns.clone());
         let mut passwords = TerminalPasswords;
         // The live resolver is built only for the command that asks DNS; it reads the system resolver configuration.
@@ -331,6 +345,14 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
         }
         code
     }))
+}
+
+async fn export_certs(cfg: &StartupConfig, store: &Store, dir: &std::path::Path) -> rusty_core::Result<usize> {
+    use rusty_svc::CertSource;
+    let secrets = rusty_svc::FileSecretSource::new();
+    let Some(unsealer) = crate::daemon::unsealer_of(cfg, &secrets)? else { return Err(rusty_core::Error::Invalid("set [unsealing] key_files: the certificates are sealed".into())) };
+    let source = rusty_s3::DbCertSource::new(rusty_store::SealedReader::with_repo(store.repos().sealed.clone()), std::sync::Arc::new(unsealer));
+    crate::certs_export::write_dir(dir, &source.certs().await?)
 }
 
 /// `db migrate` and `db status`: the migrator role against Postgres directly; never the daemon's role,
@@ -450,4 +472,37 @@ async fn run_relay_check(prog: &str, cfg: &StartupConfig, json: bool) -> u8 {
 /// A failure in `--json` mode, so a script reads one format on both streams.
 fn serde_error(e: &CtlError) -> String {
     serde_json::json!({ "error": e.to_string() }).to_string()
+}
+
+#[cfg(test)]
+mod export_tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+    use rusty_store::fixtures::pg_db::{pg_admin_url, PgTestDb};
+    use rusty_store::StoreConfig;
+
+    #[tokio::test]
+    async fn a_sealed_certificate_comes_out_as_a_pem_file_and_the_key_is_required() {
+        let db = PgTestDb::create(&pg_admin_url().expect("RUSTY_TEST_PG_URL is not set")).await;
+        let store = Store::open(StoreConfig::postgres(db.url())).await.unwrap();
+        let (unsealing, sealing) = rusty_seal::generate();
+        let sealed = rusty_svc::seal_host_cert_for(&sealing, rusty_svc::HOST_CERT_ACME_PURPOSE, "mail.a.test", "CHAIN\n", "KEY\n").unwrap();
+        rusty_store::SealedWriter::with_repo(store.repos().sealed.clone())
+            .put(rusty_svc::HOST_CERT_KIND, rusty_svc::host_id("mail.a.test"), rusty_svc::HOST_CERT_ACME_PURPOSE, &sealing.id().to_hex(), &sealed)
+            .await
+            .unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let key = tmp.path().join("unseal.key");
+        std::fs::write(&key, unsealing.to_text().as_bytes()).unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let out = tmp.path().join("hosts");
+
+        let base = "blob_dir = \"/a/blobs\"\nstore = { url = \"postgres://rusty_gc@db.internal:5432/rusty\", password_file = \"/run/secrets/pg\" }\n";
+        let none = StartupConfig::from_toml_str(base).unwrap();
+        assert!(export_certs(&none, &store, &out).await.is_err(), "without the key nothing is written");
+        let cfg = StartupConfig::from_toml_str(&format!("{base}[unsealing]\nkey_files = [\"{}\"]\n", key.display())).unwrap();
+        assert_eq!(export_certs(&cfg, &store, &out).await.unwrap(), 1);
+        assert_eq!(std::fs::read_to_string(out.join("mail.a.test.pem")).unwrap(), "CHAIN\nKEY\n");
+    }
 }
