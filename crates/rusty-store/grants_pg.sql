@@ -150,6 +150,7 @@ BEGIN
   -- rusty_webmail: the people who own a mailbox read and write mail in a browser (docs/design-webmail.md). In the first step it signs people in and nothing else: the directory (with the password hashes it checks), the time of the last
   -- sign-in, and (read path) the messages and where their bodies are. What it needs to write mail is granted with the write path.
   IF to_regrole('rusty_webmail') IS NOT NULL THEN
+    GRANT SELECT ON domain_hosts TO rusty_webmail;   -- the webmail is reached by the mail host of every domain (docs/design-tenant-hosts.md)
     GRANT SELECT ON accounts, domains, aliases, domain_aliases, lists, list_members, plans, address_owners, mailboxes, folders TO rusty_webmail;
     GRANT UPDATE (last_login_at) ON accounts TO rusty_webmail;   -- the time of the last sign-in (DirectoryRepo::record_login)
     -- The read path: the messages and their bodies (never a write: nothing of the mailbox changes by reading it) and where a body is.

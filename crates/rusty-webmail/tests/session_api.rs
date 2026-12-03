@@ -41,8 +41,9 @@ impl Reply {
 }
 
 async fn call(addr: SocketAddr, method: &str, path: &str, headers: &[(&str, &str)], body: Option<&str>) -> Reply {
-    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: t\r\nConnection: close\r\n");
-    for (k, v) in headers {
+    let host = headers.iter().find(|(k, _)| *k == "Host").map_or("t", |(_, v)| *v);
+    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
+    for (k, v) in headers.iter().filter(|(k, _)| *k != "Host") {
         req.push_str(&format!("{k}: {v}\r\n"));
     }
     if let Some(b) = body {
@@ -204,4 +205,26 @@ async fn sign_out(addr: SocketAddr, cookie: &str, content_type: &str, origin: Op
         h.push(("X-CSRF-Token", c));
     }
     call(addr, "DELETE", "/api/v1/session", &h, Some("{}")).await
+}
+
+#[tokio::test]
+async fn the_mail_host_of_a_domain_is_an_origin_of_its_own_and_no_other_name_is() {
+    let (_store, db, r, stop, dir, _tmp) = running().await;
+    let d = dir.create_domain("one.test").await.unwrap();
+    dir.create_account("alice", d, Some("correct-horse-battery-1"), None).await.unwrap();
+    let operator = Store::open(StoreConfig::postgres(db.role_url("rusty_app"))).await.unwrap();
+    operator.repos().hosts.set(d, "mail", "mail.one.test", None).await.unwrap();
+    operator.repos().hosts.set(d, "admin", "admin.one.test", None).await.unwrap();
+    let body = serde_json::json!({ "address": "alice@one.test", "password": "correct-horse-battery-1" }).to_string();
+    let from = |origin: &'static str, host: &'static str| {
+        let body = body.clone();
+        async move { call(r.addr, "POST", "/api/v1/session", &[JSON, ("Origin", origin), ("Host", host)], Some(&body)).await.status }
+    };
+    assert_eq!(from("https://mail.one.test", "mail.one.test").await, 200);
+    assert_eq!(from("https://mail.one.test", "mail.one.test:443").await, 200);
+    assert_eq!(from("https://mail.one.test", "webmail.example.org").await, 403, "an origin that is not the name asked for");
+    assert_eq!(from("https://admin.one.test", "admin.one.test").await, 403, "the admin host is not the webmail's");
+    assert_eq!(from("https://evil.test", "evil.test").await, 403, "a name of nobody");
+    assert_eq!(from("http://mail.one.test", "mail.one.test").await, 403);
+    stop.cancel();
 }
