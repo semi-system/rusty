@@ -211,6 +211,20 @@ grep -q 'certificate = "/run/secrets/edge_mail_crt"' "$tmp/state-prostself/stack
 prost_check prostself
 o="$(run_tool "$tmp/prostself.env" backup --keep abc 2>&1 || true)"; case "$o" in *"number of backups"*) ;; *) fail "backup: a bad --keep is not refused";; esac
 o="$(run_tool "$tmp/prostself.env" backup verify 2>&1 || true)"; case "$o" in *"no dump"*|*"not readable"*) ;; *) fail "backup verify: a missing dump is not refused: $o";; esac
+# The copy of a backup on an S3 (docs/backup.md): `backup fetch` without a bucket says so; with a bucket and a setting missing it names the setting, and a pass phrase that is not a file is refused; a bad name and a bad time stamp are refused
+# before anything is asked of the bucket.
+o="$(run_tool "$tmp/prostself.env" backup fetch 2>&1 || true)"; case "$o" in *"BACKUP_S3_BUCKET is not set"*) ;; *) fail "backup fetch: no bucket is not said: $o";; esac
+{ cat "$tmp/prostself.env"; printf 'BACKUP_S3_BUCKET=rusty-backups\n'; } > "$tmp/s3-1.env"
+o="$(run_tool "$tmp/s3-1.env" backup fetch 2>&1 || true)"; case "$o" in *"BACKUP_S3_ENDPOINT must be too"*) ;; *) fail "backup fetch: a missing endpoint is not named: $o";; esac
+printf 'secret' > "$tmp/s3-secret"
+{ cat "$tmp/prostself.env"; printf 'BACKUP_S3_BUCKET=rusty-backups\nBACKUP_S3_ENDPOINT=https://s3.example.org\nBACKUP_S3_ACCESS_KEY=AK\nBACKUP_S3_SECRET_KEY_FILE=%s\nBACKUP_ENCRYPT_KEY_FILE=%s/nope\n' "$tmp/s3-secret" "$tmp"; } > "$tmp/s3-2.env"
+o="$(run_tool "$tmp/s3-2.env" backup fetch 2>&1 || true)"; case "$o" in *"BACKUP_ENCRYPT_KEY_FILE"*"pass phrase"*) ;; *) fail "backup fetch: a pass phrase that is not a file is not refused: $o";; esac
+printf 'a pass phrase' > "$tmp/s3-pass"
+sed "s|$tmp/nope|$tmp/s3-pass|; s|https://s3.example.org|ftp://s3.example.org|" "$tmp/s3-2.env" > "$tmp/s3-3.env"
+o="$(run_tool "$tmp/s3-3.env" backup fetch 2>&1 || true)"; case "$o" in *"BACKUP_S3_ENDPOINT is an http"*) ;; *) fail "backup fetch: an endpoint that is not http(s) is not refused: $o";; esac
+sed "s|ftp://s3.example.org|https://s3.example.org|; s|BACKUP_S3_BUCKET=rusty-backups|BACKUP_S3_BUCKET=Bad_Bucket|" "$tmp/s3-3.env" > "$tmp/s3-4.env"
+o="$(run_tool "$tmp/s3-4.env" backup fetch 2>&1 || true)"; case "$o" in *"is not a bucket name"*) ;; *) fail "backup fetch: a bad bucket name is not refused: $o";; esac
+echo "  ok    the copy of a backup on an S3: a missing setting is named before anything is asked of the bucket"
 # The webmail behind Prost (docs/design-webmail.md): its host gets a certificate, a route and an upstream; without WEBMAIL_HOST none of it is in the file.
 scenario prostwebmail "$EXT"$'\nEDGE=prost\nTLS_MODE=self\nWEBMAIL_HOST=webmail.example.org\nREPLICAS_DEFAULT=1' "edge webmail" "certd db s3"
 pw="$tmp/state-prostwebmail/stack/etc/prost-edge.toml"

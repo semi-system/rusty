@@ -32,7 +32,7 @@
 
   /** The words for a protocol: a catalogue key per name, the name itself for one this page does not know yet. */
   function label(name: string): string {
-    return name === 'pop3' ? t('protocols.pop3') : name;
+    return name === 'pop3' ? t('protocols.pop3') : name === 'domain_backup' ? t('protocols.domain_backup') : name;
   }
 </script>
 

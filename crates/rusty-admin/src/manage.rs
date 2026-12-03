@@ -27,11 +27,11 @@ const MAX_PASSWORD: usize = 1024;
 /// Addresses every domain must have (RFC 5321 section 4.5.1); the first account of a domain receives them, as with `rustyctl`.
 const REQUIRED_ALIASES: [&str; 2] = ["postmaster", "abuse"];
 
-fn err(status: u16, code: &'static str) -> Response {
+pub(crate) fn err(status: u16, code: &'static str) -> Response {
     Response::error(status, code).with_header("cache-control", "no-store")
 }
 
-fn json<T: Serialize>(status: u16, v: &T) -> Response {
+pub(crate) fn json<T: Serialize>(status: u16, v: &T) -> Response {
     Response::json(status, v).with_header("cache-control", "no-store")
 }
 
@@ -191,14 +191,14 @@ pub(crate) fn list_query(req: &Request, statuses: &[&str]) -> Result<ListQuery, 
 
 // ------------------------------------------------------------------------------------------------ helpers
 
-fn no_query(req: &Request) -> Result<(), Response> {
+pub(crate) fn no_query(req: &Request) -> Result<(), Response> {
     if req.query.is_some() {
         return Err(err(400, "invalid"));
     }
     Ok(())
 }
 
-fn body<T: for<'de> Deserialize<'de>>(req: &Request) -> Result<T, Response> {
+pub(crate) fn body<T: for<'de> Deserialize<'de>>(req: &Request) -> Result<T, Response> {
     serde_json::from_slice(&req.body).map_err(|_| err(400, "invalid"))
 }
 
@@ -287,6 +287,11 @@ async fn list_domains(app: &AdminApp, req: Request) -> Response {
 #[serde(deny_unknown_fields)]
 struct NewDomain {
     name: String,
+    /// The domain's mail host and admin host (docs/design-tenant-hosts.md): optional, saved with the domain.
+    #[serde(default)]
+    mail_host: Option<String>,
+    #[serde(default)]
+    admin_host: Option<String>,
 }
 
 async fn create_domain(app: &AdminApp, req: Request) -> Response {
@@ -304,8 +309,27 @@ async fn create_domain(app: &AdminApp, req: Request) -> Response {
     if b.name.len() > 253 {
         return err(400, "invalid");
     }
+    // The two host names are checked before the domain is made, so a bad name leaves nothing behind.
+    let hosts = match crate::hosts::checked(app, b.mail_host.as_deref(), b.admin_host.as_deref()) {
+        Ok(h) => h,
+        Err(r) => return r,
+    };
+    if !hosts.is_empty() && app.services.is_none() {
+        return err(503, "unavailable");
+    }
     if let Err(e) = app.directory.create_domain(&b.name).await {
         return fail(&e);
+    }
+    if let (Some(s), false) = (app.services.as_ref(), hosts.is_empty()) {
+        if let Ok(Some(d)) = app.directory.find_domain(&b.name).await {
+            for (kind, host) in hosts.iter().filter_map(|(k, h)| h.as_ref().map(|h| (k, h))) {
+                if let Err(e) = s.hosts.set(d.id, kind, host, None).await {
+                    // A name another domain has: the domain is not left half made.
+                    let _ = app.directory.delete_domain(d.id).await;
+                    return fail(&e);
+                }
+            }
+        }
     }
     match app.directory.find_domain(&b.name).await {
         Ok(Some(d)) => json(201, &domain_json(&d)),

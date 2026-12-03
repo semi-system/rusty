@@ -263,6 +263,14 @@ impl TlsProvider {
         Err(bad("dev_self_signed needs a build with the dev-cert feature"))
     }
 
+    /// The same provider with the certificates of the host names in front of its own: a handshake for a name held in `hosts` gets that certificate, any other what this provider gave before.
+    pub fn with_host_certs(&self, hosts: Arc<crate::sni::SniCertResolver>) -> Result<TlsProvider> {
+        let layered = crate::sni::LayeredCertResolver::new(hosts, self.resolver.clone());
+        let mut p = TlsProvider::from_resolver(Arc::new(layered))?;
+        p.available = self.available;
+        Ok(p)
+    }
+
     /// A provider without any certificate: [`is_available`](Self::is_available) is false and no
     /// handshake completes. Only for a start-up that runs no listener accepting authentication.
     pub fn unavailable() -> Result<TlsProvider> {

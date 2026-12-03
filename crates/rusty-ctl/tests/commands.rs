@@ -9,7 +9,7 @@ use rusty_ctl::{Command, PasswordSource};
 use rusty_directory::{Authenticator, LocalAuthenticator, Resolved};
 
 fn dom_add(n: &str) -> Command {
-    Command::DomainAdd { name: n.into() }
+    Command::DomainAdd { name: n.into(), mail_host: None, admin_host: None }
 }
 fn acc_add(a: &str, p: PasswordSource) -> Command {
     Command::AccountAdd { addr: a.into(), password: p }
@@ -299,7 +299,7 @@ async fn a_command_waits_for_a_busy_writer_instead_of_failing() {
 async fn dkim_generate_writes_a_private_ed25519_key_and_prints_the_dns_record() {
     use std::os::unix::fs::PermissionsExt;
     for_each_backend(|b| async move {
-        b.run(Command::DomainAdd { name: "example.org".into() }, &[]).await.unwrap();
+        b.run(Command::DomainAdd { name: "example.org".into(), mail_host: None, admin_host: None }, &[]).await.unwrap();
         let keys = tempfile::tempdir().unwrap();
         let cmd = Command::DkimGenerate { domain: "example.org".into(), selector: "rusty".into() };
         // Without a configured key directory there is nowhere safe to write.
@@ -344,7 +344,7 @@ async fn dkim_import_keeps_an_operator_rsa_key_and_refuses_weak_or_foreign_files
         let data = data.clone();
         let spki = spki.clone();
         async move {
-            b.run(Command::DomainAdd { name: "example.org".into() }, &[]).await.unwrap();
+            b.run(Command::DomainAdd { name: "example.org".into(), mail_host: None, admin_host: None }, &[]).await.unwrap();
             let keys = tempfile::tempdir().unwrap();
             let import = |file: &str| Command::DkimImport { domain: "example.org".into(), selector: "rusty".into(), key_file: data.join(file) };
             // Weak, encrypted, foreign or missing files are refused and nothing is written.
@@ -373,7 +373,7 @@ async fn the_dns_hints_list_every_stored_key_with_the_k_tag_of_its_algorithm() {
     for_each_backend(|b| {
         let data = data.clone();
         async move {
-            b.run(Command::DomainAdd { name: "example.org".into() }, &[]).await.unwrap();
+            b.run(Command::DomainAdd { name: "example.org".into(), mail_host: None, admin_host: None }, &[]).await.unwrap();
             let keys = tempfile::tempdir().unwrap();
             // No key yet: one placeholder that says how to make one.
             let out = b.run(Command::Check, &[]).await.unwrap();
@@ -457,7 +457,7 @@ async fn dkim_generate_sealed_keeps_no_file_and_seals_the_private_key_in_the_dat
     use rusty_smtp::dkim::{sealed_purpose, MessageSigner, SealedKeyring};
     for_each_backend(|b| async move {
         let n = b.name;
-        b.run(Command::DomainAdd { name: "example.org".into() }, &[]).await.unwrap();
+        b.run(Command::DomainAdd { name: "example.org".into(), mail_host: None, admin_host: None }, &[]).await.unwrap();
         let dom = b.dir.find_domain("example.org").await.unwrap().unwrap();
         let (unseal, seal) = rusty_seal::generate();
         let cmd = Command::DkimGenerateSealed { domain: "example.org".into(), selector: "rusty".into() };
@@ -499,7 +499,7 @@ async fn dkim_generate_sealed_keeps_no_file_and_seals_the_private_key_in_the_dat
 async fn dkim_generate_sealed_refuses_without_a_sealing_key_for_an_unknown_domain_and_over_a_key_it_cannot_seal() {
     for_each_backend(|b| async move {
         let n = b.name;
-        b.run(Command::DomainAdd { name: "example.org".into() }, &[]).await.unwrap();
+        b.run(Command::DomainAdd { name: "example.org".into(), mail_host: None, admin_host: None }, &[]).await.unwrap();
         let (_unseal, seal) = rusty_seal::generate();
         let cmd = |d: &str| Command::DkimGenerateSealed { domain: d.into(), selector: "rusty".into() };
         let err = b.run_sealed(cmd("example.org"), None).await.unwrap_err();
@@ -535,7 +535,7 @@ async fn domain_relay_set_seals_the_password_and_show_never_prints_it() {
     use rusty_smtp::outbound::domain_route::RELAY_PASSWORD_PURPOSE;
     for_each_backend(|b| async move {
         let n = b.name;
-        b.run(Command::DomainAdd { name: "example.org".into() }, &[]).await.unwrap();
+        b.run(Command::DomainAdd { name: "example.org".into(), mail_host: None, admin_host: None }, &[]).await.unwrap();
         let dom = b.dir.find_domain("example.org").await.unwrap().unwrap();
         let (unseal, seal) = rusty_seal::generate();
         let out = b.run_relay(set("example.org", "SMTP.Mail.NET", Some("mailer"), PasswordSource::Stdin), &["relay-secret-1"], Some(&seal)).await.unwrap();
@@ -561,7 +561,7 @@ async fn domain_relay_set_seals_the_password_and_show_never_prints_it() {
 async fn domain_relay_set_refuses_what_a_tenant_may_not_choose_and_changes_nothing() {
     for_each_backend(|b| async move {
         let n = b.name;
-        b.run(Command::DomainAdd { name: "example.org".into() }, &[]).await.unwrap();
+        b.run(Command::DomainAdd { name: "example.org".into(), mail_host: None, admin_host: None }, &[]).await.unwrap();
         let dom = b.dir.find_domain("example.org").await.unwrap().unwrap();
         let (_u, seal) = rusty_seal::generate();
         let relay = |host: &str, port: u16, tls, user: Option<&str>, pw| Command::DomainRelaySet {
@@ -604,7 +604,7 @@ async fn setting_a_relay_without_a_login_drops_the_old_password_and_remove_drops
     use rusty_smtp::outbound::domain_route::RELAY_PASSWORD_PURPOSE;
     for_each_backend(|b| async move {
         let n = b.name;
-        b.run(Command::DomainAdd { name: "example.org".into() }, &[]).await.unwrap();
+        b.run(Command::DomainAdd { name: "example.org".into(), mail_host: None, admin_host: None }, &[]).await.unwrap();
         let dom = b.dir.find_domain("example.org").await.unwrap().unwrap();
         let (_u, seal) = rusty_seal::generate();
         b.run_relay(set("example.org", "one.mail.net", Some("u"), PasswordSource::Stdin), &["pw-one-1"], Some(&seal)).await.unwrap();
@@ -632,7 +632,7 @@ async fn setting_a_relay_without_a_login_drops_the_old_password_and_remove_drops
 async fn domain_relay_check_queues_a_job_for_the_outbound_service_and_only_for_a_domain_with_a_relay() {
     for_each_backend(|b| async move {
         let n = b.name;
-        b.run(Command::DomainAdd { name: "example.org".into() }, &[]).await.unwrap();
+        b.run(Command::DomainAdd { name: "example.org".into(), mail_host: None, admin_host: None }, &[]).await.unwrap();
         let (_u, seal) = rusty_seal::generate();
         // No relay of its own: nothing to check, nothing queued.
         let e = b.run_relay(Command::DomainRelayCheck { name: "example.org".into() }, &[], None).await.unwrap_err();
@@ -656,7 +656,7 @@ async fn admin_grant_revoke_and_list_work_per_domain_and_for_the_platform() {
     for_each_backend(|b| async move {
         let n = b.name;
         for d in ["one.test", "two.test"] {
-            b.run(Command::DomainAdd { name: d.into() }, &[]).await.unwrap();
+            b.run(Command::DomainAdd { name: d.into(), mail_host: None, admin_host: None }, &[]).await.unwrap();
         }
         b.run(Command::AccountAdd { addr: "root@one.test".into(), password: PasswordSource::Stdin }, &["root-password-1"]).await.unwrap();
         b.run(Command::AccountAdd { addr: "boss@two.test".into(), password: PasswordSource::Stdin }, &["boss-password-1"]).await.unwrap();
@@ -735,7 +735,7 @@ async fn storage_set_seals_both_keys_and_show_never_prints_them() {
     use rusty_core::storage_policy::{ACCESS_KEY_PURPOSE, SECRET_KEY_PURPOSE, STORE_SECRET_OWNER};
     for_each_backend(|b| async move {
         let n = b.name;
-        b.run(Command::DomainAdd { name: "example.org".into() }, &[]).await.unwrap();
+        b.run(Command::DomainAdd { name: "example.org".into(), mail_host: None, admin_host: None }, &[]).await.unwrap();
         let dom = b.dir.find_domain("example.org").await.unwrap().unwrap();
         let (unseal, seal) = rusty_seal::generate();
         let out = b.run_relay(storage_set("example.org", "https://S3.Example-Cloud.com", "tenant-mail"), &["AKIAEXAMPLEKEY", "super-secret-key-material"], Some(&seal)).await.unwrap();
@@ -764,7 +764,7 @@ async fn storage_set_seals_both_keys_and_show_never_prints_them() {
         assert_eq!(again.json["created"].as_bool(), Some(false), "{n}");
         assert_eq!(b.store.repos().blob_stores.list().await.unwrap().len(), 2, "{n}: the platform store and this one");
         // A domain without a store uses the platform one.
-        b.run(Command::DomainAdd { name: "plain.example".into() }, &[]).await.unwrap();
+        b.run(Command::DomainAdd { name: "plain.example".into(), mail_host: None, admin_host: None }, &[]).await.unwrap();
         let none = b.run_relay(Command::StorageShow { name: "plain.example".into() }, &[], None).await.unwrap();
         assert!(none.text.contains("platform blob store"), "{n}: {}", none.text);
     })
@@ -775,7 +775,7 @@ async fn storage_set_seals_both_keys_and_show_never_prints_them() {
 async fn storage_set_refuses_what_a_tenant_may_not_choose_and_changes_nothing() {
     for_each_backend(|b| async move {
         let n = b.name;
-        b.run(Command::DomainAdd { name: "example.org".into() }, &[]).await.unwrap();
+        b.run(Command::DomainAdd { name: "example.org".into(), mail_host: None, admin_host: None }, &[]).await.unwrap();
         let (_unseal, seal) = rusty_seal::generate();
         let keys = ["AKIAEXAMPLEKEY", "super-secret-key-material"];
         for endpoint in ["http://s3.example-cloud.com", "https://127.0.0.1", "https://169.254.169.254", "https://s3.internal", "https://s3.example-cloud.com:22", "https://s3.example-cloud.com/x"] {
@@ -797,8 +797,8 @@ async fn storage_set_refuses_what_a_tenant_may_not_choose_and_changes_nothing() 
 async fn storage_check_queues_one_job_for_the_store_and_refuses_what_has_nothing_to_check() {
     for_each_backend(|b| async move {
         let n = b.name;
-        b.run(Command::DomainAdd { name: "example.org".into() }, &[]).await.unwrap();
-        b.run(Command::DomainAdd { name: "plain.example".into() }, &[]).await.unwrap();
+        b.run(Command::DomainAdd { name: "example.org".into(), mail_host: None, admin_host: None }, &[]).await.unwrap();
+        b.run(Command::DomainAdd { name: "plain.example".into(), mail_host: None, admin_host: None }, &[]).await.unwrap();
         // A domain on the platform store has nothing to check.
         let e = b.run_relay(Command::StorageCheck { name: "plain.example".into() }, &[], None).await.unwrap_err();
         assert!(e.to_string().contains("no store of its own"), "{n}: {e}");
@@ -824,7 +824,7 @@ async fn a_pool_is_built_with_sealed_backend_keys_checked_changed_and_emptied_be
     use rusty_store::repo::{BackendState, StoreId};
     for_each_backend(|b| async move {
         let n = b.name;
-        b.run(Command::DomainAdd { name: "example.org".into() }, &[]).await.unwrap();
+        b.run(Command::DomainAdd { name: "example.org".into(), mail_host: None, admin_host: None }, &[]).await.unwrap();
         let (unseal, seal) = rusty_seal::generate();
         let keys = ["AKIAEXAMPLEKEY", "super-secret-key-material"];
         // No pool yet: backends have nowhere to go.
@@ -890,7 +890,7 @@ async fn a_pool_is_built_with_sealed_backend_keys_checked_changed_and_emptied_be
 async fn a_domain_with_another_kind_of_store_cannot_become_a_pool() {
     for_each_backend(|b| async move {
         let n = b.name;
-        b.run(Command::DomainAdd { name: "example.org".into() }, &[]).await.unwrap();
+        b.run(Command::DomainAdd { name: "example.org".into(), mail_host: None, admin_host: None }, &[]).await.unwrap();
         let (_u, seal) = rusty_seal::generate();
         b.run_relay(storage_set("example.org", "https://s3.example-cloud.com", "tenant-mail"), &["AKIAEXAMPLEKEY", "super-secret-key-material"], Some(&seal)).await.unwrap();
         let policy = rusty_store::PoolPolicy::default();
@@ -914,7 +914,7 @@ async fn blobs_verify_checks_the_stores_of_tenants_and_pools_too_and_names_the_s
         let platform: std::sync::Arc<dyn BlobStore> = blobs.clone();
         let router = BlobStores::new(platform, b.store.repos().blob_stores.clone(), std::sync::Arc::new(opener));
         // A domain on a pool of two directories, with one referenced blob held by both.
-        b.run(Command::DomainAdd { name: "pool.example".into() }, &[]).await.unwrap();
+        b.run(Command::DomainAdd { name: "pool.example".into(), mail_host: None, admin_host: None }, &[]).await.unwrap();
         let dom = b.dir.find_domain("pool.example").await.unwrap().unwrap();
         let store = b.store.repos().blob_stores.create_for_domain(dom.id, "pool", r#"{"copies":2,"placement":"ordered"}"#).await.unwrap();
         for name in ["a", "b"] {
@@ -936,6 +936,30 @@ async fn blobs_verify_checks_the_stores_of_tenants_and_pools_too_and_names_the_s
         let router2 = BlobStores::new(blobs.clone(), b.store.repos().blob_stores.clone(), std::sync::Arc::new(KindOpener::new()));
         let unopened = b.run_blobs_verify_all(&blobs, &router2).await.unwrap();
         assert!(unopened.failed && unopened.text.contains("NOT CHECKED"), "{n}: {}", unopened.text);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn domain_add_saves_the_two_host_names_with_the_domain_and_leaves_nothing_when_one_is_taken() {
+    for_each_backend(|b| async move {
+        let n = b.name;
+        let out = b
+            .run(Command::DomainAdd { name: "one.example".into(), mail_host: Some("mail.one.example".into()), admin_host: Some("admin.one.example".into()) }, &[])
+            .await
+            .unwrap();
+        assert!(out.text.contains("mail host mail.one.example") && out.text.contains("admin host admin.one.example"), "{n}: {}", out.text);
+        let d = b.dir.find_domain("one.example").await.unwrap().unwrap();
+        let hosts = b.hosts.clone().unwrap().of_domain(d.id).await.unwrap();
+        assert_eq!(hosts.iter().map(|h| (h.kind.as_str(), h.host.as_str())).collect::<Vec<_>>(), [("mail", "mail.one.example"), ("admin", "admin.one.example")], "{n}");
+        // A name another domain has: the command fails and the domain is not left half made.
+        let taken = b.run(Command::DomainAdd { name: "two.example".into(), mail_host: Some("mail.one.example".into()), admin_host: None }, &[]).await;
+        assert!(taken.is_err(), "{n}");
+        assert!(b.dir.find_domain("two.example").await.unwrap().is_none(), "{n}");
+        // Without names it is the command it was.
+        b.run(Command::DomainAdd { name: "three.example".into(), mail_host: None, admin_host: None }, &[]).await.unwrap();
+        let d3 = b.dir.find_domain("three.example").await.unwrap().unwrap();
+        assert!(b.hosts.clone().unwrap().of_domain(d3.id).await.unwrap().is_empty(), "{n}");
     })
     .await;
 }

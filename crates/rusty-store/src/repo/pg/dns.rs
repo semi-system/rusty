@@ -220,6 +220,11 @@ impl DnsRepo for PgRepo {
         Ok(done.rows_affected() > 0)
     }
 
+    async fn host_names(&self, domain: DomainId) -> Result<Vec<(String, String)>> {
+        let rows = sqlx::query_as::<_, (String, String)>(r(sql::HOST_NAMES)).bind(domain.0).fetch_all(self.store.pool()).await.map_err(map_db_error)?;
+        Ok(rows)
+    }
+
     async fn dkim_keys(&self, domain: DomainId)
  -> Result<Vec<DkimKeyRow>> {
         let rows = sqlx::query(r(sql::LIST_KEYS)).bind(domain.0).fetch_all(self.store.pool()).await.map_err(map_db_error)?;

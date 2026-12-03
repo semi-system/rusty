@@ -29,10 +29,14 @@ impl DnsZoneRepo for PgRepo {
         for e in sqlx::query(r(sql::EXTRAS_OF_MANY)).bind(&ids).fetch_all(pool).await.map_err(map_db_error)? {
             extras.entry(e.try_get(0).map_err(map_db_error)?).or_default().push(extra(&e, 1).map_err(map_db_error)?);
         }
+        let mut hosts: HashMap<i64, Vec<(String, String)>> = HashMap::new();
+        for h in sqlx::query(r(sql::HOSTS_OF_MANY)).bind(&ids).fetch_all(pool).await.map_err(map_db_error)? {
+            hosts.entry(h.try_get(0).map_err(map_db_error)?).or_default().push((h.try_get(1).map_err(map_db_error)?, h.try_get(2).map_err(map_db_error)?));
+        }
         rows.iter()
             .map(|x| {
                 let id: i64 = x.try_get(0)?;
-                Ok(HostedDomain { name: x.try_get(1)?, spf_include: x.try_get(2)?, dkim: keys.remove(&id).unwrap_or_default(), extra: extras.remove(&id).unwrap_or_default() })
+                Ok(HostedDomain { name: x.try_get(1)?, spf_include: x.try_get(2)?, dkim: keys.remove(&id).unwrap_or_default(), extra: extras.remove(&id).unwrap_or_default(), hosts: hosts.remove(&id).unwrap_or_default() })
             })
             .collect::<std::result::Result<Vec<_>, sqlx::Error>>()
             .map_err(map_db_error)

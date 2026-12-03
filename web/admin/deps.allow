@@ -91,7 +91,7 @@ cacheable@2.5.0
 chai@6.3.0
 chokidar@4.0.3
 clsx@2.1.1
-cross-spawn@7.0.6
+cross-spawn@7.1.2
 data-urls@8.0.0
 debug@4.4.3
 decimal.js@10.6.0

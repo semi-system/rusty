@@ -6,6 +6,7 @@
   import Copy from '../lib/Copy.svelte';
   import DomainShell from '../lib/DomainShell.svelte';
   import Hosting from '../lib/Hosting.svelte';
+  import DomainHosts from '../lib/DomainHosts.svelte';
   import ErrorNote from '../lib/ErrorNote.svelte';
   import { labelled } from '../lib/stack';
   import { t, tFor } from '../i18n';
@@ -94,6 +95,7 @@
         </table>
       </div>
     {/if}
+    <DomainHosts {app} {name} />
     <Hosting {app} {name} />
   </DomainShell>
 </main>

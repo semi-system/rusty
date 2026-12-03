@@ -58,6 +58,18 @@ tar xzf rusty-deploy-<release>.tar.gz && cd rusty-deploy-<release>
 * **The whole machine is lost**: a new node, the kit of the release, the same `swarm.env` and **`STATE_DIR` (the keys!)**, then the restore of `backup.md`: `prepare secrets`, `prepare configs`, `restore FILE`, `prepare db`,
   `migrate`, `deploy`, the mail (`blobs.tar.gz` into the RustFS volume, or your bucket), and `verify`.
 
+## Changing a host name (drilled 2026-12-02: `mx.` and `mail.` to one name, `mail.`)
+
+`MAIL_HOST`, `WEBMAIL_HOST` and `ADMIN_HOST` are names of the installation. To move to **one name for everything people use** (IMAP, SMTP, the webmail, CalDAV and the auto-setup), set `MAIL_HOST` and `WEBMAIL_HOST` to the same name; the admin web keeps a name of its own. Keep a copy of the old `swarm.env` first.
+
+1. **DNS**: the new name must resolve to the Manager (it does when the webmail already used it), and **the MX records of your domains must point at it** (a sender that checks the name of the certificate sees `mail.` in the certificate and `mx.` in the MX record otherwise).
+2. **`./rusty-swarm --env FILE upgrade`** with the changed file: the configurations are made again and the services greet with the new name.
+3. **With `TLS_MODE=acme` the edge keeps the certificate file of the old name** (HAProxy does not order again when only the name in `domains` changed: the file `certs/mail.pem` of the edge's volume still holds the certificate of the old name, and the new name has no certificate, so the TLS ports of the edge answer nothing for it). Look: `docker volume inspect rusty_edgedata`, then `openssl x509 -in <volume>/certs/mail.pem -noout -subject`. If the certificate of the new name is there under another file (the webmail's own, `webmail.pem`, when the webmail already had that name), **copy it over `mail.pem`** (owner 99:99, mode 0600, keep a copy of the old file) and `docker service update --force rusty_edge`; if there is none, **delete `certs/mail.pem` and update the edge**, which then orders one.
+4. **`./rusty-swarm --env FILE certs sync`**: carries the certificate of the mail host to the mail services (25, 110, 143, 587, 4190), with a rolling update.
+5. Check every port with the name: `openssl s_client -connect HOST:993 -servername NAME -verify_hostname NAME` (and 465, 995, 443, and `-starttls smtp` on 25 and 587, `-starttls imap` on 143): each must say `Verify return code: 0`. Mail programs then use the one name; the old name can go once the MX records have moved and their TTL has passed.
+
+The step 3 gap is a defect of the tool, to be closed by the certificate service of `docs/design-tenant-hosts.md` (one authority for certificates, one certificate per name).
+
 ## The webmail (`WEBMAIL_HOST`)
 
 * **Turn it on**: set `WEBMAIL_HOST` in `swarm.env`: **the same name as `MAIL_HOST`** (what `init` writes: IMAP, SMTP, the webmail, CalDAV and the auto-setup on one name and one certificate; the paths of the auto-setup and of DAV go to their services, the webmail takes the rest of the host) or a name of its own (`webmail.example.org`, a DNS name pointing at the edge like `ADMIN_HOST`, with a certificate of its own). The admin web always keeps its own name, then `upgrade`. The new service needs its own database role: `upgrade` makes it (`prepare db` runs before `migrate`; a kit older

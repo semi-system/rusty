@@ -185,6 +185,11 @@ impl DnsStore {
     }
 
     /// The domain's DKIM public keys (one per published selector), ordered by selector.
+    /// The host names of the domain as `(kind, host)`, the mail host first.
+    pub async fn host_names(&self, domain: DomainId) -> Result<Vec<(String, String)>> {
+        self.repo.host_names(domain).await
+    }
+
     pub async fn dkim_keys(&self, domain: DomainId) -> Result<Vec<DkimKeyRow>> {
         self.repo.dkim_keys(domain).await
     }

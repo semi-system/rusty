@@ -56,6 +56,7 @@ database) and are fixed. Repeat the drill after any change to the stack, on a co
 ./rusty-swarm backup [--with-keys] [--with-blobs] [--keep N]   # a dump of the database in STATE_DIR/backups/<time>/ (and, with --with-blobs, the RustFS volume of the stack)
 ./rusty-swarm backup verify [FILE]                              # the drill: the newest dump (or FILE) is restored into a scratch database next to the real one, read, and dropped
 ./rusty-swarm backup install-timer                              # every night at 02:30: backup --keep BACKUP_KEEP (default 14), then verify; needs systemd and a Manager reached as `local`
+./rusty-swarm backup fetch [TIME-STAMP|latest]                  # bring a copy back from the bucket (BACKUP_S3_*), decrypted and checked, into STATE_DIR/backups/<time>/
 ```
 
 * `backup verify` proves what matters: the dump **restores** and its tables **read** (migration count and newest version, domains, accounts, messages are printed, next to the live database's migration
@@ -75,3 +76,44 @@ database) and are fixed. Repeat the drill after any change to the stack, on a co
 # the mail: unpack blobs.tar.gz into the RustFS volume (or restore your bucket), then
 ./rusty-swarm verify
 ```
+
+## The backup of one domain, to the domain's backup S3
+
+Another thing from the backups above: those protect the platform; this one is the **domain administrator's**, for the data of one domain (docs/design-domain-backup.md). In the admin web, the Backup tab of the domain: the administrator enters **a backup S3 of their own**
+(an endpoint, a bucket and keys that have nothing to do with the S3 that holds the mail), chooses how often and how many copies to keep, tests the connection, and turns it on. It is **off until then**: mail takes a lot of room.
+
+What one backup is on the bucket (a folder named by its UTC time, `<prefix>/20261203T030000Z/`):
+
+| File | Content |
+|---|---|
+| `mail/<account>.mbox` | all the mail of the account, every folder (`X-Rusty-Folder` names the folder; the flags are the usual `Status` and `X-Status` headers) |
+| `calendars/<account>/<name>.ics` | one calendar: the events and to-dos of a calendar with the time zones they use |
+| `contacts/<account>/<name>.vcf` | the vCards of an address book |
+| `accounts.json`, `domain.json` | the accounts (address, status), the aliases and the name of the domain; never a password hash or a key |
+| `MANIFEST` | put **last**: the format version, the times, the counts and, for every file, its size and SHA-256 |
+
+A folder with no `MANIFEST` is not a backup (the run did not finish) and is never counted or kept as one. Each backup is a whole copy; the copies beyond the number to keep are removed **after** a good run, never before, and a run that fails removes nothing that stands.
+Passwords are not in a backup, and the platform does not encrypt it: the bucket's own encryption and access rules are the protection.
+
+**Restore**: download the folder of one backup from the bucket (any S3 tool: `aws s3 sync`, `rclone`, `mc mirror`) and run
+
+```sh
+rustyctl domain restore ./20261203T030000Z
+```
+
+It checks every file against the `MANIFEST` (size and SHA-256) first: a backup that does not verify restores **nothing**. Then it makes what is missing (the domain, the accounts, the aliases) and imports the mail of each account into its own folders, with its dates and flags. Accounts made this way have **no password**: set one with `rustyctl account set-password`. Run it again and no account is made twice (the mail is added again, so restore into an empty account). `mailbox import <addr> <file.mbox>` now also puts each message in the folder its file names.
+Check a file against the `MANIFEST` first: `sha256sum mail/alice.mbox` equals the `sha256` of that file in it. Calendars and address books are imported by any calendar or contacts program.
+
+## A copy off the machine, on an S3 (`BACKUP_S3_*`)
+
+A backup on the disk it protects is one disk failure from nothing. With `BACKUP_S3_BUCKET` in `swarm.env` (and `BACKUP_S3_ENDPOINT`, `BACKUP_S3_ACCESS_KEY`, `BACKUP_S3_SECRET_KEY_FILE`, `BACKUP_ENCRYPT_KEY_FILE`; `swarm.env.example` has them) the tool
+puts every backup on the bucket as well, by itself when the nightly timer runs:
+
+* **Encrypted before it leaves**: openssl, AES-256, a key derived (PBKDF2) from the pass phrase in `BACKUP_ENCRYPT_KEY_FILE`. The bucket holds the database dump, the keys (with `--with-keys`) and the mail (with `--with-blobs`) only as
+  ciphertext. **The pass phrase is the thing to keep apart**, like the sealing key: lose it and a copy on the bucket cannot be opened.
+* **A backup is `<prefix><time stamp>/` with its objects and a `MANIFEST` put last**: a time stamp with no `MANIFEST` was not finished and is not used. The `MANIFEST` has the SHA-256 of every file in clear, so `fetch` proves what it decrypted.
+* **`backup fetch [TIME-STAMP|latest]`** brings one back into `STATE_DIR/backups/<time stamp>/`, decrypted and checked, ready for `backup verify FILE` and `restore FILE`. The drill that matters is `fetch` on a machine that has only
+  `swarm.env`, the pass phrase and the bucket's credentials.
+* Only the newest `BACKUP_S3_KEEP` (default `BACKUP_KEEP`, else 14) stay on the bucket.
+* **A failed copy fails the command** (the local backup stays), so the unit of the timer fails and the alert fires; the Backups page says "local only: the copy to S3 FAILED".
+* Any S3 will do: a provider's, or the RustFS of the stack to try it (it is on the same machine, so it proves the mechanism, not the protection).

@@ -658,9 +658,13 @@ async fn a_vcf_file_is_imported_into_the_address_book_and_is_what_the_composer_a
     assert!(matches!(no_csrf.status, 401 | 403), "{}", no_csrf.status);
     assert_eq!(s.post(r.addr, "/api/v1/contacts/import", serde_json::json!({ "vcf": "nothing here" })).await.status, 400);
     assert_eq!(s.post(r.addr, "/api/v1/contacts/import", serde_json::json!({ "nope": 1 })).await.status, 400);
+    // A person who has never used a CalDAV or CardDAV client has no address book yet: the import makes the defaults first, as the DAV service does.
     let (bob_cookie, bob_csrf) = sign_in(r.addr, "bob@one.test", "another-long-password-2").await;
-    let nobook = call(r.addr, "POST", "/api/v1/contacts/import", &[("Cookie", &bob_cookie), ("Content-Type", "application/json"), ("Origin", ORIGIN), ("X-CSRF-Token", &bob_csrf)], Some(&serde_json::json!({ "vcf": vcf }).to_string())).await;
-    assert_eq!(nobook.status, 409, "bob has no address book: the DAV service makes it, not the webmail");
+    let first = call(r.addr, "POST", "/api/v1/contacts/import", &[("Cookie", &bob_cookie), ("Content-Type", "application/json"), ("Origin", ORIGIN), ("X-CSRF-Token", &bob_csrf)], Some(&serde_json::json!({ "vcf": vcf }).to_string())).await;
+    assert_eq!((first.status, first.json()["imported"].as_i64()), (200, Some(2)), "{}", first.text());
+    // A person who removed their address book (and kept a calendar) gets a 409: the webmail does not make a book the person removed.
+    dav.delete_collection(r.alice_id, "addressbook", "default").await.unwrap();
+    assert_eq!(s.post(r.addr, "/api/v1/contacts/import", serde_json::json!({ "vcf": vcf })).await.status, 409);
 }
 
 #[tokio::test]
@@ -680,12 +684,92 @@ async fn a_new_event_is_added_to_the_default_calendar_and_is_what_the_agenda_lis
     // The calendar's change count moved, so a CalDAV client syncs it.
     let cal = dav.collection(r.alice_id, "calendar", "default").await.unwrap().unwrap();
     assert!(cal.revision >= 1, "{}", cal.revision);
-    // Refused: no title, an end before the start, no session or token; and a person with no calendar gets a 409.
+    // Refused: no title, an end before the start, no session or token.
     assert_eq!(s.post(r.addr, "/api/v1/events", serde_json::json!({ "summary": "", "start": start, "end": end })).await.status, 400);
     assert_eq!(s.post(r.addr, "/api/v1/events", serde_json::json!({ "summary": "x", "start": end, "end": start })).await.status, 400);
     assert_eq!(call(r.addr, "POST", "/api/v1/events", &[("Content-Type", "application/json"), ("Origin", ORIGIN)], Some("{}")).await.status, 401);
+    // A person with no calendar yet gets the defaults on the first event; one who removed their calendar (and kept an address book) gets a 409.
     let (bob_cookie, bob_csrf) = sign_in(r.addr, "bob@one.test", "another-long-password-2").await;
     let body = serde_json::json!({ "summary": "x", "start": start, "end": end }).to_string();
-    let nocal = call(r.addr, "POST", "/api/v1/events", &[("Cookie", &bob_cookie), ("Content-Type", "application/json"), ("Origin", ORIGIN), ("X-CSRF-Token", &bob_csrf)], Some(&body)).await;
-    assert_eq!(nocal.status, 409, "the DAV service makes the calendar, not the webmail");
+    let first = call(r.addr, "POST", "/api/v1/events", &[("Cookie", &bob_cookie), ("Content-Type", "application/json"), ("Origin", ORIGIN), ("X-CSRF-Token", &bob_csrf)], Some(&body)).await;
+    assert_eq!(first.status, 201, "{}", first.text());
+    dav.delete_collection(r.alice_id, "calendar", "default").await.unwrap();
+    assert_eq!(s.post(r.addr, "/api/v1/events", serde_json::json!({ "summary": "x", "start": start, "end": end })).await.status, 409);
+}
+
+#[tokio::test]
+async fn an_event_is_changed_in_the_fields_given_and_removed_by_its_owner_and_a_phone_sees_both() {
+    let r = rig().await;
+    let dav = r.operator.repos().dav.clone();
+    dav.ensure_defaults(r.alice_id).await.unwrap();
+    let cal = dav.collection(r.alice_id, "calendar", "default").await.unwrap().unwrap();
+    // An event a phone made: more than a form knows (an attendee, an alarm), a title folded over two lines, and a series and a zoned event beside it.
+    let phone = |uid: &str, lines: &str| {
+        format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//phone//EN\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nDTSTAMP:20240101T000000Z\r\n{lines}END:VEVENT\r\nEND:VCALENDAR\r\n")
+    };
+    let put = |name: &'static str, uid: &'static str, body: String| {
+        let dav = dav.clone();
+        async move {
+            let read = rusty_dav::ical::read(&body).unwrap();
+            let new = rusty_store::NewDavObject { name: name.into(), uid: uid.into(), body, component: "VEVENT".into(), starts_at: read.starts_at, ends_at: read.ends_at, recurring: read.recurring };
+            dav.put(cal.id, &new, &rusty_store::DavPrecondition::None).await.unwrap();
+        }
+    };
+    put("p.ics", "phone-1", phone("phone-1", "DTSTART:20300305T100000Z\r\nDTEND:20300305T110000Z\r\nSUMMARY:Dentist visit that the phone\r\n  folded\r\nATTENDEE;CN=Ada:mailto:ada@example.org\r\nBEGIN:VALARM\r\nTRIGGER:-PT15M\r\nACTION:DISPLAY\r\nEND:VALARM\r\n")).await;
+    put("s.ics", "series-1", phone("series-1", "DTSTART:20300305T080000Z\r\nDTEND:20300305T083000Z\r\nRRULE:FREQ=DAILY;COUNT=3\r\nSUMMARY:Stand-up\r\n")).await;
+    put("z.ics", "zoned-1", phone("zoned-1", "DTSTART;TZID=Europe/Berlin:20300306T090000\r\nDTEND;TZID=Europe/Berlin:20300306T100000\r\nSUMMARY:Zoned\r\n")).await;
+    let s = alice(&r).await;
+    let ev = |s: &Session, body: serde_json::Value| {
+        let (addr, cookie, csrf) = (r.addr, s.cookie.clone(), s.csrf.clone());
+        async move { call(addr, "PUT", "/api/v1/events", &[("Cookie", &cookie), ("Content-Type", "application/json"), ("Origin", ORIGIN), ("X-CSRF-Token", &csrf)], Some(&body.to_string())).await }
+    };
+    // Title, place and time change; the attendee, the alarm and the zone-less rest stay.
+    let (start, end) = (1_900_000_000_i64, 1_900_003_600_i64);
+    let done = ev(&s, serde_json::json!({ "uid": "phone-1", "summary": "Dentist, 2nd visit", "location": "Cafe", "start": start, "end": end })).await;
+    assert_eq!(done.status, 200, "{}", done.text());
+    let stored = dav.object(cal.id, "p.ics").await.unwrap().unwrap();
+    for kept in ["ATTENDEE;CN=Ada:mailto:ada@example.org\r\n", "BEGIN:VALARM\r\nTRIGGER:-PT15M\r\nACTION:DISPLAY\r\nEND:VALARM\r\n", "PRODID:-//phone//EN\r\n"] {
+        assert!(stored.body.contains(kept), "{kept:?} in {}", stored.body);
+    }
+    assert!(stored.body.contains("SUMMARY:Dentist\\, 2nd visit\r\n") && stored.body.contains("LOCATION:Cafe\r\n") && !stored.body.contains("folded"), "{}", stored.body);
+    assert_eq!((stored.starts_at, stored.ends_at), (Some(start), Some(end)), "the bounds the server keeps follow the new time");
+    // A phone syncing sees it as changed.
+    let changes = dav.changes_since(cal.id, 0, 100).await.unwrap().unwrap();
+    assert!(changes.changed.iter().any(|(n, _)| n == "p.ics"));
+    // A series, and the time of a zoned event, are refused; its title is not.
+    assert_eq!(ev(&s, serde_json::json!({ "uid": "series-1", "summary": "x" })).await.status, 409);
+    assert_eq!(ev(&s, serde_json::json!({ "uid": "zoned-1", "start": start, "end": end })).await.status, 409, "the time of an event with a zone");
+    assert_eq!(ev(&s, serde_json::json!({ "uid": "zoned-1", "summary": "Zoned, renamed" })).await.status, 200);
+    // Bad requests: nothing to change, a half time, no title, an unknown event, too long.
+    for bad in [serde_json::json!({ "uid": "phone-1" }), serde_json::json!({ "uid": "phone-1", "start": start }), serde_json::json!({ "uid": "phone-1", "summary": "  " }), serde_json::json!({ "uid": "phone-1", "summary": "x".repeat(201) }), serde_json::json!({ "uid": "phone-1", "extra": 1, "summary": "x" })] {
+        assert_eq!(ev(&s, bad.clone()).await.status, 400, "{bad}");
+    }
+    assert_eq!(ev(&s, serde_json::json!({ "uid": "nobody", "summary": "x" })).await.status, 404);
+
+    // Another person has no such event: not found, and nothing changes.
+    let (bob_cookie, bob_csrf) = sign_in(r.addr, "bob@one.test", "another-long-password-2").await;
+    let bob = Session { cookie: bob_cookie, csrf: bob_csrf };
+    assert_eq!(ev(&bob, serde_json::json!({ "uid": "phone-1", "summary": "hijack" })).await.status, 404);
+    let del = |s: &Session, uid: &str| {
+        let (addr, cookie, csrf) = (r.addr, s.cookie.clone(), s.csrf.clone());
+        let path = format!("/api/v1/events?uid={}", uid.replace(':', "%3A"));
+        async move { call(addr, "DELETE", &path, &[("Cookie", &cookie), ("Content-Type", "application/json"), ("Origin", ORIGIN), ("X-CSRF-Token", &csrf)], None).await }
+    };
+    assert_eq!(del(&bob, "phone-1").await.status, 404, "bob cannot remove alice's event");
+    assert!(dav.object(cal.id, "p.ics").await.unwrap().is_some());
+    // The owner removes it: the database is told whose delete it is, and the tombstone is there for the phone.
+    let before = dav.collection(r.alice_id, "calendar", "default").await.unwrap().unwrap().revision;
+    assert_eq!(del(&s, "phone-1").await.status, 200);
+    assert!(dav.object(cal.id, "p.ics").await.unwrap().is_none());
+    let after = dav.changes_since(cal.id, before, 100).await.unwrap().unwrap();
+    assert_eq!(after.deleted, ["p.ics"]);
+    assert_eq!(del(&s, "phone-1").await.status, 404, "twice is not found");
+    assert_eq!(call(r.addr, "DELETE", "/api/v1/events?uid=series-1", &[("Content-Type", "application/json"), ("Origin", ORIGIN)], None).await.status, 401);
+    // A series is removed whole by its owner.
+    assert_eq!(del(&s, "series-1").await.status, 200);
+    // The agenda marks what is part of a series.
+    let listed = call(r.addr, "GET", &format!("/api/v1/events?from={}&to={}", 1_898_000_000, 1_903_000_000), &[("Cookie", &s.cookie)], None).await;
+    let items = listed.json()["items"].as_array().unwrap().clone();
+    assert_eq!(items.len(), 1, "only the zoned event is left: {items:?}");
+    assert_eq!(items[0]["recurring"], false);
 }

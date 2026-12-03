@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use rusty_http::{handler, Method, Request, Response, Router};
+use rusty_dav::edit::{escape_text, patch_event, Change};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -31,6 +32,8 @@ struct Item {
     tzid: Option<String>,
     /// It repeats by a rule that is not expanded: only its first occurrence is listed.
     unexpanded: bool,
+    /// It is part of a series: it is shown, and it is not changed or removed from here.
+    recurring: bool,
     calendar: String,
 }
 
@@ -68,7 +71,7 @@ async fn list(app: &WebmailApp, req: Request) -> Response {
         let Ok(objects) = app.dav.objects_in_range(cal.id, Some("VEVENT"), Some(from - SLACK), Some(to + SLACK), OBJECTS_PER_CALENDAR).await else { return error(503, "busy") };
         for o in objects {
             for x in rusty_dav::recur::occurrences(&o.body, from, to, MAX_ITEMS + 1) {
-                items.push(Item { uid: x.uid, summary: x.summary, location: x.location, start: x.start, end: x.end, all_day: x.all_day, utc: x.utc, tzid: x.tzid, unexpanded: x.unexpanded, calendar: cal.display_name.clone() });
+                items.push(Item { uid: x.uid, summary: x.summary, location: x.location, start: x.start, end: x.end, all_day: x.all_day, utc: x.utc, tzid: x.tzid, unexpanded: x.unexpanded, recurring: x.recurring, calendar: cal.display_name.clone() });
             }
         }
     }
@@ -99,22 +102,6 @@ struct NewEvent {
 #[derive(Serialize)]
 struct Made {
     uid: String,
-}
-
-/// A text value of iCalendar (RFC 5545 section 3.3.11): backslash, semicolon and comma escaped, a line end written as `\n`.
-fn escape_text(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            ';' => out.push_str("\\;"),
-            ',' => out.push_str("\\,"),
-            '\n' => out.push_str("\\n"),
-            '\r' => {}
-            c => out.push(c),
-        }
-    }
-    out
 }
 
 /// The UID and the stored form of a new event, or why it is refused. `uid_random` makes the UID; `now` is the stamp.
@@ -158,6 +145,10 @@ async fn create(app: &WebmailApp, req: Request) -> Response {
     rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut random);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
     let Ok((uid, object)) = build(&e, random, now) else { return error(400, "invalid") };
+    // A person who has no calendar yet gets the defaults first (the same step the DAV service takes when a client first asks).
+    if app.dav.ensure_defaults(session.account_id()).await.is_err() {
+        return error(503, "busy");
+    }
     let Ok(calendars) = app.dav.collections(session.account_id(), "calendar").await else { return error(503, "busy") };
     let Some(cal) = calendars.iter().find(|c| c.name == "default").or(calendars.first()) else { return error(409, "no_calendar") };
     match app.dav.put(cal.id, &object, &rusty_store::DavPrecondition::Absent).await {
@@ -168,12 +159,108 @@ async fn create(app: &WebmailApp, req: Request) -> Response {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditEvent {
+    uid: String,
+    summary: Option<String>,
+    /// An empty text removes the place.
+    location: Option<String>,
+    /// Both together, in UTC seconds (a whole-day event: the UTC midnights), or neither.
+    start: Option<i64>,
+    end: Option<i64>,
+    #[serde(default)]
+    all_day: bool,
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
+}
+
+/// `PUT /api/v1/events` with `{"uid", "summary"?, "location"?, "start"?, "end"?, "all_day"?}` (session and CSRF token): the event of the person with this UID is changed in the fields that are given, and in those alone: every other line of the
+/// object, the attendees and the alarms a phone added, stays as it was (`rusty_dav::edit`). It is written back only if nobody changed the object meanwhile (`409 changed`); an event that repeats is refused (`409 repeats`), and so is a time
+/// change of an event whose time has a zone (`409 zone`: the title and place of such an event can be changed).
+async fn change(app: &WebmailApp, req: Request) -> Response {
+    let session = match app.require(&req, true).await {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let Ok(e) = serde_json::from_slice::<EditEvent>(&req.body) else { return error(400, "invalid") };
+    let bad_text = |t: &str, max: usize| t.chars().count() > max || t.chars().any(char::is_control);
+    if e.summary.as_deref().is_some_and(|s| s.trim().is_empty() || bad_text(s.trim(), MAX_SUMMARY)) || e.location.as_deref().is_some_and(|l| bad_text(l.trim(), MAX_LOCATION)) {
+        return error(400, "invalid");
+    }
+    let time = match (e.start, e.end) {
+        (Some(s), Some(t)) => Some((s, t, e.all_day)),
+        (None, None) => None,
+        _ => return error(400, "invalid"),
+    };
+    if e.summary.is_none() && e.location.is_none() && time.is_none() {
+        return error(400, "invalid");
+    }
+    let account = session.account_id();
+    let found = match app.dav.object_by_uid(account, "calendar", &e.uid).await {
+        Ok(Some(f)) => f,
+        Ok(None) => return error(404, "not_found"),
+        Err(_) => return error(503, "busy"),
+    };
+    let (collection, object) = found;
+    let change = Change { summary: e.summary.map(|s| s.trim().to_owned()), location: e.location.map(|l| l.trim().to_owned()), time };
+    let body = match patch_event(&object.body, &change, now_secs()) {
+        Ok(b) => b,
+        Err("repeats") => return error(409, "repeats"),
+        Err("zone") => return error(409, "zone"),
+        Err(_) => return error(400, "invalid"),
+    };
+    let Ok(read) = rusty_dav::ical::read(&body) else { return error(400, "invalid") };
+    let new = rusty_store::NewDavObject { name: object.name, uid: object.uid.clone(), body, component: read.component.into(), starts_at: read.starts_at, ends_at: read.ends_at, recurring: read.recurring };
+    match app.dav.put(collection, &new, &rusty_store::DavPrecondition::Etag(object.etag)).await {
+        Ok(rusty_store::DavPutResult::Updated { .. } | rusty_store::DavPutResult::Created { .. }) => Response::json(200, &Made { uid: object.uid }).with_header("cache-control", "no-store"),
+        Ok(rusty_store::DavPutResult::PreconditionFailed) => error(409, "changed"),
+        Ok(_) => error(409, "conflict"),
+        Err(_) => error(503, "busy"),
+    }
+}
+
+/// `DELETE /api/v1/events?uid=...` (session and CSRF token): the event of the person with this UID is removed, **by the person's own delete**: the database is told whose it is (`DavRepo::delete_as`) and refuses a delete that is not its
+/// owner's (migration 0061); the tombstone that tells a phone it is gone is written by the database. A series is removed whole.
+async fn remove(app: &WebmailApp, req: Request) -> Response {
+    let session = match app.require(&req, true).await {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let uid = req.query.as_deref().and_then(|q| q.strip_prefix("uid=")).filter(|v| !v.contains('&')).and_then(crate::contacts::decode).filter(|u| !u.is_empty() && u.len() <= 255);
+    let Some(uid) = uid else { return error(400, "invalid") };
+    let account = session.account_id();
+    let (collection, object) = match app.dav.object_by_uid(account, "calendar", &uid).await {
+        Ok(Some(f)) => f,
+        Ok(None) => return error(404, "not_found"),
+        Err(_) => return error(503, "busy"),
+    };
+    match app.dav.delete_as(account, collection, &object.name, &rusty_store::DavPrecondition::None).await {
+        Ok(rusty_store::DavDeleteResult::Deleted { .. }) => Response::json(200, &serde_json::json!({})).with_header("cache-control", "no-store"),
+        Ok(rusty_store::DavDeleteResult::NotFound) => error(404, "not_found"),
+        Ok(_) => error(409, "changed"),
+        // The database refused: it is not this person's to delete (the guard of migration 0061).
+        Err(rusty_core::Error::Invalid(_)) => error(403, "forbidden"),
+        Err(_) => error(503, "busy"),
+    }
+}
+
 pub fn routes(app: Arc<WebmailApp>, router: Router) -> Router {
-    let creator = app.clone();
+    let (creator, changer, remover) = (app.clone(), app.clone(), app.clone());
     router
         .route(Method::Post, "/api/v1/events", handler(move |req: Request| {
             let app = creator.clone();
             async move { create(&app, req).await }
+        }))
+        .route(Method::Put, "/api/v1/events", handler(move |req: Request| {
+            let app = changer.clone();
+            async move { change(&app, req).await }
+        }))
+        .route(Method::Delete, "/api/v1/events", handler(move |req: Request| {
+            let app = remover.clone();
+            async move { remove(&app, req).await }
         }))
         .route(Method::Get, "/api/v1/events", handler(move |req: Request| {
             let app = app.clone();

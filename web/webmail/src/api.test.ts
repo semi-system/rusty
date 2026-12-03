@@ -45,6 +45,30 @@ it('asks for contacts with the query escaped and returns the items', async () =>
     expect(e).toMatchObject({ status: 0, code: 'network' });
   });
 
+  it('a write refused as forbidden gets the current token once and is sent again with it', async () => {
+    const { doFetch, seen } = fake([{ body: { address: 'a@b.test', csrf: 'old' } }, { status: 403, body: { error: 'forbidden' } }, { body: { address: 'a@b.test', csrf: 'new' } }, { body: { id: 5 } }]);
+    const api = createApi(doFetch);
+    await api.signIn('a@b.test', 'pw');
+    const sent = await api.send({ to: ['x@y.test'], cc: [], bcc: [], subject: 's', text: 't' });
+    expect(sent).toEqual({ id: 5 });
+    expect(seen.map((s) => `${s.init?.method} ${s.path}`)).toEqual(['POST /api/v1/session', 'POST /api/v1/send', 'GET /api/v1/me', 'POST /api/v1/send']);
+    expect(seen[1]?.init?.headers).toMatchObject({ 'x-csrf-token': 'old' });
+    expect(seen[3]?.init?.headers).toMatchObject({ 'x-csrf-token': 'new' });
+  });
+
+  it('a second refusal, or a session that is gone, is the error and the write is not sent a third time', async () => {
+    const twice = fake([{ status: 403, body: { error: 'forbidden' } }, { body: { address: 'a@b.test', csrf: 'new' } }, { status: 403, body: { error: 'forbidden' } }]);
+    await expect(createApi(twice.doFetch).send({ to: [], cc: [], bcc: [], subject: '', text: '' })).rejects.toMatchObject({ status: 403, code: 'forbidden' });
+    expect(twice.seen).toHaveLength(3);
+    const gone = fake([{ status: 403, body: { error: 'forbidden' } }, { status: 401, body: { error: 'unauthorized' } }]);
+    await expect(createApi(gone.doFetch).send({ to: [], cc: [], bcc: [], subject: '', text: '' })).rejects.toMatchObject({ status: 403, code: 'forbidden' });
+    expect(gone.seen).toHaveLength(2);
+    // A sign-in that is refused is not retried (it has no token to refresh).
+    const login = fake([{ status: 403, body: { error: 'forbidden' } }]);
+    await expect(createApi(login.doFetch).signIn('a@b.test', 'pw')).rejects.toMatchObject({ status: 403 });
+    expect(login.seen).toHaveLength(1);
+  });
+
   it('a page is asked for by cursor', async () => {
     const { doFetch, seen } = fake([{ body: { items: [], next: null } }]);
     await createApi(doFetch).messages(4, 120);

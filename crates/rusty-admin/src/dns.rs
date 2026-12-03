@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use rusty_core::dns::{records_with_facts, MailFacts, Requirement};
+use rusty_core::dns::{MailFacts, Requirement};
 use rusty_core::dns_check::record_hash;
 use rusty_http::{handler, Method, Request, Response, Router};
 use serde::Serialize;
@@ -76,8 +76,13 @@ async fn dns_get(app: &AdminApp, req: Request) -> Response {
         Err(e) => return fail(&e),
     };
     let keys: Vec<(&str, &str, &str)> = stored.iter().map(|k| (k.selector.as_str(), k.algorithm.as_str(), k.public_key_b64.as_str())).collect();
+    let names = match s.dns.host_names(dom.id).await {
+        Ok(n) => n,
+        Err(e) => return fail(&e),
+    };
+    let hosts: Vec<(&str, &str)> = names.iter().map(|(k, h)| (k.as_str(), h.as_str())).collect();
     let facts = MailFacts { mail_host: &mail.host, public_ips: &mail.public_ips, spf_include: mail.spf_include.as_deref() };
-    let (records, warnings) = match records_with_facts(&dom.name, &facts, &keys) {
+    let (records, warnings) = match rusty_core::dns::records_with_hosts(&dom.name, &facts, &keys, &hosts) {
         Ok(x) => x,
         Err(e) => return fail(&e),
     };
