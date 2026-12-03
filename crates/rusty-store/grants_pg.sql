@@ -231,6 +231,7 @@ BEGIN
     GRANT SELECT, DELETE ON dav_tombstones TO rusty_gc;   -- the tombstones of a calendar or an address book are dropped after a month (docs/design-caldav-carddav.md)
     GRANT SELECT (id, tombstone_floor), UPDATE (tombstone_floor) ON dav_collections TO rusty_gc;
     GRANT SELECT ON domains, mailboxes, folders, deliveries, sealed_secrets TO rusty_gc;
+    GRANT SELECT ON domain_hosts TO rusty_gc;   -- `certs export` writes the host lists of the edge
     GRANT SELECT ON domain_dns_state TO rusty_gc;   -- the periodic DNS check asks which domains are due...
     GRANT UPDATE (created_at) ON domains TO rusty_gc;   -- ...and locks the domain row it queues a check for
     GRANT SELECT, DELETE ON messages, keywords, change_log TO rusty_gc;

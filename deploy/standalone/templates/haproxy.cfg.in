@@ -123,6 +123,10 @@ frontend admin_https
 #DAV     acl dav_path path -m str /.well-known/carddav
 #DAV     http-request allow if mail_host dav_path
 #DAV     use_backend be_dav if mail_host dav_path
+#TENANT     # The mail hosts of the other domains (the list is written by `certs sync`): the webmail.
+#TENANT     acl tenant_mail hdr(host),lower,field(1,:) -m str -f /var/lib/haproxy/lists/mail-hosts.lst
+#TENANT     http-request allow if tenant_mail
+#TENANT     use_backend be_webmail if tenant_mail
     http-request deny deny_status 421 unless admin_host
     http-request deny deny_status 403 unless admin_net
     use_backend be_admin if mail_host setup_path setup_method

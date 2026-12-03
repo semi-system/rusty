@@ -37,6 +37,22 @@ pub(crate) fn write_dir(dir: &Path, certs: &[HostCert]) -> Result<usize> {
     Ok(names.len())
 }
 
+/// Write DIR/NAME with one host name a line, aside and renamed over the old one.
+pub(crate) fn write_list(dir: &Path, name: &str, hosts: &[String]) -> Result<()> {
+    let io = |e: std::io::Error| Error::storage_with("the host list cannot be written", e);
+    std::fs::create_dir_all(dir).map_err(io)?;
+    let mut text = String::new();
+    for h in hosts {
+        if !rusty_svc::clean_host(h).is_ok_and(|c| c == *h) {
+            return Err(Error::Invalid("a stored host name is not a host".into()));
+        }
+        text.push_str(h);
+        text.push('\n');
+    }
+    let aside = dir.join(format!(".{name}.new"));
+    std::fs::write(&aside, text).and_then(|()| std::fs::rename(&aside, dir.join(name))).map_err(io)
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
@@ -60,5 +76,9 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "CHAIN\nKEY\n");
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         assert!(write_dir(&dir, &[cert("../x")]).is_err());
+        let lists = tmp.path().join("lists");
+        write_list(&lists, "mail-hosts.lst", &["mail.a.test".to_owned()]).unwrap();
+        assert_eq!(std::fs::read_to_string(lists.join("mail-hosts.lst")).unwrap(), "mail.a.test\n");
+        assert!(write_list(&lists, "mail-hosts.lst", &["a b".to_owned()]).is_err());
     }
 }

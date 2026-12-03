@@ -413,13 +413,16 @@ grep -q 'map(virt@acme)]" if { path_beg /.well-known/acme-challenge/ } { hdr(hos
 echo "  ok    the certificate service of the host names (ACME_HOSTS=1)"
 # The edge serves those certificates: a directory it makes before it starts, on every TLS port, filled by a job with the unsealing key, as the user of HAProxy.
 [ "$(grep -c 'crt /var/lib/haproxy/hosts' "$ah")" = 4 ] || fail "acmehosts: the host certificates are not loaded on 443, 465, 993 and 995"
-grep -qF 'mkdir -p /var/lib/haproxy/hosts && exec docker-entrypoint.sh haproxy' "$tmp/acmehosts.stack.yaml" || fail "acmehosts: the edge does not make the directory before HAProxy starts"
+grep -qF 'mkdir -p /var/lib/haproxy/hosts /var/lib/haproxy/lists && touch /var/lib/haproxy/lists/mail-hosts.lst && exec docker-entrypoint.sh haproxy' "$tmp/acmehosts.stack.yaml" || fail "acmehosts: the edge does not make the directory before HAProxy starts"
 cy="$tmp/acmehosts.certs.yaml"
 run_tool "$tmp/acmehosts.env" certs stack > "$cy" 2>"$tmp/cy.err" || { cat "$tmp/cy.err" >&2; fail "acmehosts: the export job could not be made"; }
 [ -z "$REAL_DOCKER" ] || ! "$REAL_DOCKER" compose version >/dev/null 2>&1 || "$REAL_DOCKER" compose -f "$cy" config -q 2>"$tmp/cy.err" || { cat "$tmp/cy.err" >&2; fail "acmehosts: docker compose does not accept the export job"; }
-grep -q 'user: "99:99"' "$cy" && grep -q 'certs, export, /var/lib/haproxy/hosts' "$cy" && grep -q 'unseal_key' "$cy" && grep -q 'name: rusty_edgedata' "$cy" || fail "acmehosts: the export job is not as the edge needs it"
+grep -q 'user: "99:99"' "$cy" && grep -q 'certs, export, /var/lib/haproxy/hosts, /var/lib/haproxy/lists' "$cy" && grep -q 'unseal_key' "$cy" && grep -q 'name: rusty_edgedata' "$cy" || fail "acmehosts: the export job is not as the edge needs it"
 grep -q '^\[unsealing\]' "$tmp/state-acmehosts/stack/etc/certs.toml" && grep -q 'postgres://rusty_gc@' "$tmp/state-acmehosts/stack/etc/certs.toml" || fail "acmehosts: the export job's configuration"
 ! grep -q 'haproxy/hosts' "$tmp/state-external/stack/etc/haproxy.cfg" || fail "a stack without ACME_HOSTS=1 loads host certificates"
+! grep -q 'tenant_mail' "$ah" || fail "acmehosts: tenant mail hosts are routed without a webmail"
+scenario acmehostsweb "$EXT"$'\nACME_HOSTS=1\nTLS_MODE=acme\nCONTACT=ops@example.org\nWEBMAIL_HOST=webmail.example.org' "edge webmail acme" ""
+awk '/use_backend be_webmail if tenant_mail/{a=NR} /http-request deny deny_status 421/{d=NR} END{exit !(a && d && a < d)}' "$tmp/state-acmehostsweb/stack/etc/haproxy.cfg" || fail "acmehostsweb: tenant mail hosts do not reach the webmail before the refusal"
 echo "  ok    the edge's host certificates (directory, export job)"
 scenario acmehostsself "$EXT"$'\nACME_HOSTS=1\nTLS_MODE=self' "edge acme" ""
 haproxy_check acmehostsself
