@@ -263,32 +263,33 @@ fn port_offset_and_bind_rewrite_every_dev_listener() {
     assert_eq!(all.imap.listen_143.addr(), Some("0.0.0.0:1143".parse().unwrap()));
 }
 
+#[derive(Debug)]
+struct AnyCert;
+impl rustls::client::danger::ServerCertVerifier for AnyCert {
+    fn verify_server_cert(&self, _: &rustls::pki_types::CertificateDer<'_>, _: &[rustls::pki_types::CertificateDer<'_>], _: &rustls::pki_types::ServerName<'_>, _: &[u8], _: rustls::pki_types::UnixTime) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+    fn verify_tls12_signature(&self, _: &[u8], _: &rustls::pki_types::CertificateDer<'_>, _: &rustls::DigitallySignedStruct) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+    fn verify_tls13_signature(&self, _: &[u8], _: &rustls::pki_types::CertificateDer<'_>, _: &rustls::DigitallySignedStruct) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        rustls::crypto::ring::default_provider().signature_verification_algorithms.supported_schemes()
+    }
+}
+
 /// One authenticated submission over implicit TLS (465) up to the answer to `RCPT TO:<rcpt>`.
 fn submit_rcpt(addr: SocketAddr, rcpt: &str) -> String {
     use base64::Engine;
     use std::io::{BufRead, BufReader, Write};
     use std::sync::Arc;
-    #[derive(Debug)]
-    struct NoVerify;
-    impl rustls::client::danger::ServerCertVerifier for NoVerify {
-        fn verify_server_cert(&self, _: &rustls::pki_types::CertificateDer<'_>, _: &[rustls::pki_types::CertificateDer<'_>], _: &rustls::pki_types::ServerName<'_>, _: &[u8], _: rustls::pki_types::UnixTime) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-            Ok(rustls::client::danger::ServerCertVerified::assertion())
-        }
-        fn verify_tls12_signature(&self, _: &[u8], _: &rustls::pki_types::CertificateDer<'_>, _: &rustls::DigitallySignedStruct) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-            Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-        }
-        fn verify_tls13_signature(&self, _: &[u8], _: &rustls::pki_types::CertificateDer<'_>, _: &rustls::DigitallySignedStruct) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-            Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-        }
-        fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-            rustls::crypto::ring::default_provider().signature_verification_algorithms.supported_schemes()
-        }
-    }
     let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(NoVerify))
+        .with_custom_certificate_verifier(Arc::new(AnyCert))
         .with_no_client_auth();
     let conn = rustls::ClientConnection::new(Arc::new(cfg), "localhost".try_into().unwrap()).unwrap();
     let sock = std::net::TcpStream::connect(addr).unwrap();
@@ -549,6 +550,69 @@ async fn the_pop3_listener_serves_pop3_refuses_a_password_in_clear_text_and_the_
     // The probe is blocking: on its own thread, or it would hold the runtime that the listener runs on.
     let probed_result = tokio::task::spawn_blocking(move || rusty::health::check(&probed)).await.unwrap();
     assert_eq!(probed_result, Ok(3));
+    token.cancel();
+    run.wait().await.unwrap();
+}
+
+/// The certificate the server at `addr` presents to a client that asks for `name`.fn peer_leaf(addr: SocketAddr, name: &'static str) -> Vec<u8> {    use std::io::{Read, Write};    let cfg = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))        .with_safe_default_protocol_versions()        .unwrap()        .dangerous()        .with_custom_certificate_verifier(std::sync::Arc::new(AnyCert))        .with_no_client_auth();    let conn = rustls::ClientConnection::new(std::sync::Arc::new(cfg), name.try_into().unwrap()).unwrap();    let sock = std::net::TcpStream::connect(addr).unwrap();    sock.set_read_timeout(Some(Duration::from_secs(10))).unwrap();    let mut tls = rustls::StreamOwned::new(conn, sock);    let _ = tls.flush();    let _ = tls.read(&mut [0u8; 1]);    tls.conn.peer_certificates().and_then(|c| c.first()).map(|c| c.as_ref().to_vec()).unwrap_or_default()}
+/// The certificate the server at `addr` presents to a client that asks for `name`.
+fn peer_leaf(addr: SocketAddr, name: &'static str) -> Vec<u8> {
+    let cfg = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(std::sync::Arc::new(AnyCert))
+        .with_no_client_auth();
+    let conn = rustls::ClientConnection::new(std::sync::Arc::new(cfg), name.try_into().unwrap()).unwrap();
+    let sock = std::net::TcpStream::connect(addr).unwrap();
+    sock.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let mut tls = rustls::StreamOwned::new(conn, sock);
+    // The first read completes the handshake (the server speaks first).
+    let _ = std::io::Read::read(&mut tls, &mut [0u8; 1]);
+    tls.conn.peer_certificates().and_then(|c| c.first()).map(|c| c.as_ref().to_vec()).unwrap_or_default()
+}
+
+/// The mail services run on their own, each from `start_role`: with `[unsealing]` they present the certificate of the host name a client asks for (STARTTLS on 25, 587 and 143 uses the same provider).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_service_on_its_own_presents_the_certificate_of_the_host_name_asked_for() {
+    use rusty_core::config::Role;
+    use rustls::pki_types::pem::PemObject;
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = private_tmp();
+    let pg = pg_dev().await;
+    let (unsealing, sealing) = rusty_seal::generate();
+    let key_file = tmp.path().join("unseal.key");
+    std::fs::write(&key_file, unsealing.to_text().as_bytes()).unwrap();
+    std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let made = rcgen::generate_simple_self_signed(vec!["mail.a.test".to_owned()]).unwrap();
+    let (cert_pem, key_pem) = (made.cert.pem(), made.signing_key.serialize_pem());
+    let store = pg.open_store().await;
+    let sealed = rusty_svc::seal_host_cert_for(&sealing, rusty_svc::HOST_CERT_ACME_PURPOSE, "mail.a.test", &cert_pem, &key_pem).unwrap();
+    rusty_store::SealedWriter::with_repo(store.repos().sealed.clone())
+        .put(rusty_svc::HOST_CERT_KIND, rusty_svc::host_id("mail.a.test"), rusty_svc::HOST_CERT_ACME_PURPOSE, &sealing.id().to_hex(), &sealed)
+        .await
+        .unwrap();
+    store.close().await.unwrap();
+
+    let mut cfg = pg.config(&tmp.path().join("data"));
+    cfg.unsealing = Some(rusty_core::config::UnsealingConfig { key_files: vec![key_file] });
+    let token = CancellationToken::new();
+    let run = rusty::daemon::start_role(cfg, Profile::Dev, Some(Role::Imap), token.clone()).await.unwrap();
+    let want = rustls::pki_types::CertificateDer::from_pem_slice(cert_pem.as_bytes()).unwrap();
+    let addr = addr_of(&run, ListenerKind::Imaps993);
+    let own = run.tls().leaf_der().unwrap();
+    let mut got = Vec::new();
+    for _ in 0..50 {
+        got = tokio::task::spawn_blocking(move || peer_leaf(addr, "mail.a.test")).await.unwrap();
+        if got == want.as_ref() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(got, want.as_ref(), "the host's certificate");
+    let other = tokio::task::spawn_blocking(move || peer_leaf(addr, "localhost")).await.unwrap();
+    assert_eq!(other, own.as_slice(), "any other name gets the service's own");
     token.cancel();
     run.wait().await.unwrap();
 }
