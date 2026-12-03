@@ -50,11 +50,13 @@ frontend http_in
     mode http
     bind :80
     timeout http-request 10s
-#ACME     http-request return status 200 content-type text/plain lf-string "%[path,field(-1,/)].%[path,field(-1,/),map(virt@acme)]" if { path_beg /.well-known/acme-challenge/ }
+#ACME     http-request return status 200 content-type text/plain lf-string "%[path,field(-1,/)].%[path,field(-1,/),map(virt@acme)]" if { path_beg /.well-known/acme-challenge/ }@PLATFORM_ONLY@
     # Mail client auto-setup (Thunderbird): http://autoconfig.<domain>/mail/config-v1.1.xml goes to the admin service, which answers that one path and nothing else; every other request is sent to HTTPS.
     acl autoconfig_host hdr(host),lower,field(1,:) -m beg autoconfig.
     acl autoconfig_path path -m str /mail/config-v1.1.xml
-    http-request redirect scheme https code 308 unless autoconfig_host autoconfig_path METH_GET
+    http-request redirect scheme https code 308 unless autoconfig_host autoconfig_path METH_GET@CHALLENGE_STAYS@
+#HOSTS     # The challenges of the host names of the domains go to the certificate service (docs/design-tenant-hosts.md, section 5).
+#HOSTS     use_backend be_acme if { path_beg /.well-known/acme-challenge/ }
     use_backend be_admin if autoconfig_host autoconfig_path METH_GET
 
 frontend smtp_in
@@ -131,6 +133,9 @@ frontend admin_https
 # The services by NAME, through Docker's resolver, so replicas (`docker compose up -d --scale smtp-in=3`) join and leave by themselves: each A record of the name is one server of the
 # template, re-resolved every few seconds, and a replica that does not accept a connection is taken out (`check`). The edge shares only the `app` network with them, so the names
 # resolve to addresses on it, and the PROXY header is accepted from the edge's address on this network only (the edge is the one container with a fixed address).
+#HOSTS backend be_acme
+#HOSTS     mode http
+#HOSTS     server-template acme 1-1 acme:8089 resolvers docker init-addr none check inter 5s
 backend be_smtp
     server-template smtp-in 1-8 smtp-in:2525 resolvers docker init-addr none check inter 5s send-proxy-v2
 

@@ -16,7 +16,7 @@ TLS_MODE="${TLS_MODE:-acme}"
 # `admin` is one task unless REPLICAS_ADMIN says more: its sessions need the shared key-value store (VALKEY=1) and the one-time setup token and the live-update hub belong to one process.
 REPLICAS_DEFAULT="${REPLICAS_DEFAULT:-2}"
 REPLICAS_ADMIN="${REPLICAS_ADMIN:-1}"
-replicas_of() { case "$1" in dav) if [ "$VALKEY" = 1 ]; then echo "$REPLICAS_DEFAULT"; else echo 1; fi ;; admin) echo "$REPLICAS_ADMIN" ;; webmail) if [ "$VALKEY" = 1 ]; then echo "$REPLICAS_DEFAULT"; else echo 1; fi ;; *) echo "$REPLICAS_DEFAULT" ;; esac; }
+replicas_of() { case "$1" in dav) if [ "$VALKEY" = 1 ]; then echo "$REPLICAS_DEFAULT"; else echo 1; fi ;; acme) echo 1 ;; admin) echo "$REPLICAS_ADMIN" ;; webmail) if [ "$VALKEY" = 1 ]; then echo "$REPLICAS_DEFAULT"; else echo 1; fi ;; *) echo "$REPLICAS_DEFAULT" ;; esac; }
 LOG_LEVEL="${LOG_LEVEL:-info}"
 declare -A SECRET_NAME=() CONFIG_NAME=()
 # shellcheck source=validate.sh
@@ -193,6 +193,30 @@ conf_dav() {
   printf '\n[dav]\nlisten = "0.0.0.0:8091"\nallowed_peers = ["127.0.0.1/32"]\nallowed_hosts = ["tasks.edge", "edge"]\nproxy_protocol = true\n\n'
   blk_valkey dav; blk_store dav
 }
+# The certificates of the host names (docs/design-tenant-hosts.md, section 5), ACME_HOSTS=1: the edge sends it the HTTP-01 challenges. It holds the public sealing key only; its account key is in its own volume.
+conf_acme() {
+  printf 'hostname = "%s"
+' "$MAIL_HOST"
+  [ "$LOG_LEVEL" = info ] || printf 'log_level = "%s"
+' "$LOG_LEVEL"
+  printf '
+[acme]
+listen = "0.0.0.0:8089"
+allowed_peers = ["127.0.0.1/32"]
+allowed_hosts = ["tasks.edge", "edge"]
+public_ips = ["%s"]
+account_file = "/var/lib/rusty-acme/account.json"
+' "$(manager_public_ip)"
+  [ -z "${ACME_DIRECTORY:-}" ] || printf 'directory_url = "%s"
+' "$ACME_DIRECTORY"
+  [ -z "${CONTACT:-}" ] || printf 'contact = "%s"
+' "$CONTACT"
+  printf '
+'; blk_store acme
+  printf '[sealing]
+public_key = "%s"
+' "$(cat "$STATE_DIR/keys/seal.pub")"
+}
 # The name server (docs/design-authoritative-dns.md): its own database role, no blob store and no key; it listens on 5353 (the stack publishes port 53 to it).
 conf_dns() {
   local ns="" n
@@ -219,9 +243,16 @@ conf_haproxy() {
       if [ "$TLS_MODE" = acme ]; then wm_crt=' crt "@certs/webmail.pem"'; else wm_crt=' crt /var/lib/haproxy/certs/webmail.pem'; fi
     fi
   fi
+  local hosts_keep="/^#HOSTS /d" platform="" redirect="" h
+  if [ "$ACME_HOSTS" = 1 ]; then
+    hosts_keep="s|^#HOSTS ||"
+    for h in "$MAIL_HOST" "$ADMIN_HOST" ${WEBMAIL_OWN_HOST:-}; do platform="$platform $h"; done
+    platform=" { hdr(host),lower,field(1,:) -m str$platform }"
+    redirect=" or { path_beg /.well-known/acme-challenge/ }"
+  fi
   local dav_keep="/^#DAV /d"
   [ "$DAV" != 1 ] || dav_keep="s|^#DAV ||"
-  sed -e "$dav_keep" -e "$wm_own" -e "$wm_keep" -e "s|@WEBMAIL_CRT@|$wm_crt|g" -e "s|@WEBMAIL_HOST@|${WEBMAIL_HOST:-}|g" -e "/^${drop}/d" -e "s|^${keep}||" \
+  sed -e "$hosts_keep" -e "s|@PLATFORM_ONLY@|$platform|g" -e "s|@CHALLENGE_STAYS@|$redirect|g" -e "$dav_keep" -e "$wm_own" -e "$wm_keep" -e "s|@WEBMAIL_CRT@|$wm_crt|g" -e "s|@WEBMAIL_HOST@|${WEBMAIL_HOST:-}|g" -e "/^${drop}/d" -e "s|^${keep}||" \
       -e "$([ "$ADMIN_PROXY" = 1 ] || echo '/server-template admin/s/ send-proxy-v2//')" \
       -e 's/\(server-template [a-z-]* [0-9]-[0-9]\) \([a-z-]*\):/\1 tasks.\2:/' \
       -e "s|@MAIL_HOST@|$MAIL_HOST|g" -e "s|@ADMIN_HOST@|$ADMIN_HOST|g" -e "s|@ADMIN_ALLOW@|$allow|g" -e "s|@CONTACT@|${CONTACT:-}|g" -e "s|@ACME_DIRECTORY@|$dir|g" \
@@ -420,7 +451,7 @@ cmd_prepare_configs() {
   local d="$STATE_DIR/stack/etc" s
   mkdir -p "$d"; chmod 0700 "$STATE_DIR/stack" "$d"
   gen_limits
-  for s in smtp_in submission imap outbound gc admin ${WEBMAIL_HOST:+webmail} $([ "$DAV" != 1 ] || echo dav) ${DNS_NAME_SERVERS:+dns} migrate; do
+  for s in smtp_in submission imap outbound gc admin ${WEBMAIL_HOST:+webmail} $([ "$DAV" != 1 ] || echo dav) $([ "$ACME_HOSTS" != 1 ] || echo acme) ${DNS_NAME_SERVERS:+dns} migrate; do
     ( umask 077; "conf_$s" | edge_hosts_filter > "$d/$s.toml" )
     ensure_config "$s" "$d/$s.toml"
   done
@@ -464,7 +495,7 @@ load_names() {
   { [ -z "$WEBMAIL_OWN_HOST" ] || [ "$TLS_MODE" != self ] || ! haproxy_is_edge; } || need_s="$need_s edge_webmail_pem"
   [ -z "$WEBMAIL_HOST" ] || need_s="$need_s webmail_totp"
   [ "$DB_IN_STACK" != 1 ] || need_s="$need_s pg_postgres db_server_crt db_server_key"
-  need_c="smtp_in submission imap outbound gc admin ${WEBMAIL_HOST:+webmail} $([ "$DAV" != 1 ] || echo "dav ")${DNS_NAME_SERVERS:+dns }migrate"
+  need_c="smtp_in submission imap outbound gc admin ${WEBMAIL_HOST:+webmail} $([ "$DAV" != 1 ] || echo "dav ")$([ "$ACME_HOSTS" != 1 ] || echo "acme ")${DNS_NAME_SERVERS:+dns }migrate"
   ! haproxy_is_edge || need_c="$need_c haproxy"
   local t k
   [ "$DB_IN_STACK" != 1 ] || need_c="$need_c pg_hba"
@@ -512,11 +543,13 @@ gen_rusty_service() { # NAME ROLE-OF-DB NETWORKS(space) [TLS] [UNSEAL] [CONSTRAI
     submission|imap|admin|webmail|dav) [ "$VALKEY" != 1 ] || { nets="$nets kv"; kv=1; } ;;
   esac
   y_service_common "$name" "$(rusty_image "$name")"
+  # shortcut: the account volume is local to the node, so the one task stays on the Manager.
+  [ "$name" != acme ] || printf '      - acmedata:/var/lib/rusty-acme\n'
   y_deploy "$(replicas_of "$name")" "$constraint" start-first "$name"
   y_hosts
   printf '    secrets:\n'
   y_secret "pg_$role"
-  if [ "$name" != admin ] && [ "$name" != dav ]; then y_secret s3_access; y_secret s3_secret; fi
+  if [ "$name" != admin ] && [ "$name" != dav ] && [ "$name" != acme ]; then y_secret s3_access; y_secret s3_secret; fi
   if [ "$unseal" = 1 ]; then y_secret unseal_key /etc/rusty-keys/unseal.key; fi
   [ "$name" != webmail ] || y_secret webmail_totp /etc/rusty-keys/totp.key
   if [ "$tls" = 1 ]; then y_secret tls_cert /etc/rusty-tls/cert.pem; y_secret tls_key /etc/rusty-tls/key.pem; fi
@@ -599,6 +632,7 @@ gen_stack() {
       gen_rusty_service admin admin "app backend metrics" 0 0
       [ -z "$WEBMAIL_HOST" ] || gen_rusty_service webmail webmail "app backend metrics" 0 0
       [ "$DAV" != 1 ] || gen_rusty_service dav dav "app backend metrics" 0 0
+      [ "$ACME_HOSTS" != 1 ] || gen_rusty_service acme acme "app backend" 0 0 'node.role == manager'
       [ -z "$DNS_NAME_SERVERS" ] || gen_dns_service
       [ "$FILTER" = 0 ] || gen_scanner_services
       [ "$VALKEY" = 0 ] || gen_valkey_service
@@ -607,7 +641,7 @@ gen_stack() {
     printf 'networks:\n  app: { driver: overlay, internal: true }\n  backend: { driver: overlay, attachable: true }\n  metrics: { driver: overlay, internal: true }\n'
     [ "$FILTER" = 0 ] || printf '  filter: { driver: overlay, internal: true }\n'
     [ "$VALKEY" = 0 ] || printf '  kv: { driver: overlay, internal: true }\n'
-    if [ "$DB_IN_STACK" = 1 ] || [ "$S3_IN_STACK" = 1 ] || [ "$TLS_MODE" = acme ] || [ "$FILTER" = 1 ] || [ "$EDGE" != haproxy ] || [ "$MONITORING" = 1 ]; then
+    if [ "$DB_IN_STACK" = 1 ] || [ "$S3_IN_STACK" = 1 ] || [ "$TLS_MODE" = acme ] || [ "$FILTER" = 1 ] || [ "$EDGE" != haproxy ] || [ "$MONITORING" = 1 ] || [ "$ACME_HOSTS" = 1 ]; then
       printf 'volumes:\n'
       [ "$DB_IN_STACK" = 0 ] || printf '  pgdata:\n'
       [ "$S3_IN_STACK" = 0 ] || printf '  s3data:\n'
@@ -615,6 +649,7 @@ gen_stack() {
       [ "$EDGE" = haproxy ] || edge_volumes
       [ "$MONITORING" = 0 ] || monitoring_volumes
       [ "$FILTER" = 0 ] || printf '  clamdb:\n'
+      [ "$ACME_HOSTS" = 0 ] || printf '  acmedata:\n'
     fi
     gen_externals
   }

@@ -33,6 +33,10 @@ fn main() -> ExitCode {
     let mut config: Option<PathBuf> = None;
     while let Some(a) = args.next() {
         match a.to_str() {
+            Some("--help" | "-h") => {
+                println!("usage: rusty-acme [healthcheck] [--config FILE]");
+                return ExitCode::SUCCESS;
+            }
             Some("--config") => match args.next() {
                 Some(v) => config = Some(PathBuf::from(v)),
                 None => return usage(),
