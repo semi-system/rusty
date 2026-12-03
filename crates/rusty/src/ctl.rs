@@ -215,6 +215,20 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
                 return 1;
             }
         };
+        if let rusty_ctl::Command::CertsExport { dir } = &parsed.command {
+            let done = export_certs(&cfg, &store, dir).await;
+            let _ = store.close().await;
+            return match done {
+                Ok(n) => {
+                    println!("{}", if parsed.json { serde_json::json!({ "certificates": n }).to_string() } else { format!("certificates written: {n}") });
+                    0
+                }
+                Err(e) => {
+                    eprintln!("{prog}: cannot export the certificates: {e}");
+                    1
+                }
+            };
+        }
         let dns = rusty_store::DnsStore::with_repo(store.repos().dns.clone());
         let mut passwords = TerminalPasswords;
         // The live resolver is built only for the command that asks DNS; it reads the system resolver configuration.
@@ -331,6 +345,15 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
         }
         code
     }))
+}
+
+/// `certs export DIR`: every host name's certificate as `DIR/<host>.pem`; how many.
+pub async fn export_certs(cfg: &StartupConfig, store: &Store, dir: &std::path::Path) -> rusty_core::Result<usize> {
+    use rusty_svc::CertSource;
+    let secrets = rusty_svc::FileSecretSource::new();
+    let Some(unsealer) = crate::daemon::unsealer_of(cfg, &secrets)? else { return Err(rusty_core::Error::Invalid("set [unsealing] key_files: the certificates are sealed".into())) };
+    let source = rusty_s3::DbCertSource::new(rusty_store::SealedReader::with_repo(store.repos().sealed.clone()), std::sync::Arc::new(unsealer));
+    crate::certs_export::write_dir(dir, &source.certs().await?)
 }
 
 /// `db migrate` and `db status`: the migrator role against Postgres directly; never the daemon's role,
@@ -451,3 +474,4 @@ async fn run_relay_check(prog: &str, cfg: &StartupConfig, json: bool) -> u8 {
 fn serde_error(e: &CtlError) -> String {
     serde_json::json!({ "error": e.to_string() }).to_string()
 }
+

@@ -530,7 +530,8 @@ fn put_racing_delete_if_older_never_loses_the_blob() {
     }
     let elapsed = started.elapsed();
     eprintln!("race: {ITERATIONS} iterations, delete won {deleted}, kept {kept}, {elapsed:?}");
-    assert!(elapsed < Duration::from_secs(10), "too slow: {elapsed:?}");
+    // A guard against a hang or a pathological slowdown, not a benchmark: a busy runner took 10.04 s for what takes about 1 s on its own.
+    assert!(elapsed < Duration::from_secs(60), "too slow: {elapsed:?}");
     assert!(deleted > 0 && kept > 0, "both outcomes must occur");
     assert!(all_files(dir.path()).iter().all(|f| {
         let n = f.file_name().unwrap().to_string_lossy().into_owned();

@@ -439,7 +439,7 @@ pub(crate) fn tenant_store_opener(cfg: &StartupConfig, store: &Store) -> Result<
 }
 
 /// The private keys named by `[unsealing]` (none when the section is absent: this service opens no sealed secret).
-fn unsealer_of(cfg: &StartupConfig, secrets: &dyn rusty_svc::SecretSource) -> Result<Option<rusty_seal::Unsealer>> {
+pub(crate) fn unsealer_of(cfg: &StartupConfig, secrets: &dyn rusty_svc::SecretSource) -> Result<Option<rusty_seal::Unsealer>> {
     let Some(u) = &cfg.unsealing else { return Ok(None) };
     let mut keys = Vec::new();
     for path in &u.key_files {
