@@ -28,7 +28,7 @@ fn recovery_code() -> String {
                 if n == 5 {
                     out.push('-');
                 }
-                out.push(char::from(ALPHABET[usize::from(b) % ALPHABET.len()]));
+                out.push(char::from(ALPHABET.get(usize::from(b) % ALPHABET.len()).copied().unwrap_or(b'a')));
                 n += 1;
             }
         }
@@ -54,11 +54,11 @@ struct Keys {
 
 impl SecondFactor {
     /// Without a key file the factor can be asked about but not made or checked.
-    pub fn new(repo: Arc<dyn TotpRepo>, key_file: Option<&Path>, read: &dyn rusty_svc::SecretSource) -> Result<SecondFactor> {
+    pub fn new(repo: Arc<dyn TotpRepo>, key_file: Option<&Path>, read: &dyn crate::SecretSource) -> Result<SecondFactor> {
         let keys = match key_file {
             None => None,
             Some(p) => {
-                let text = String::from_utf8(read.read(p)?).map_err(|_| Error::Invalid("webmail.totp_key_file is not text".into()))?;
+                let text = String::from_utf8(read.read(p)?).map_err(|_| Error::Invalid("the second factor key file is not text".into()))?;
                 let key = UnsealingKey::from_text(text.trim())?;
                 let unsealer = Unsealer::new(vec![key])?;
                 Some(Arc::new(Keys { sealing: unsealer.current_public(), unsealer }))

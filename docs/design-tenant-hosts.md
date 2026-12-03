@@ -61,7 +61,7 @@ For each domain, besides MX, SPF, DKIM and DMARC (which now name **the domain's 
 
 ## 7. The admin web on a domain's admin host
 
-The same service answers on every admin host. **A session opened on a domain's admin host is limited to that domain's administrators** (the grants of `domain_admin_grants`); only the **platform domain's** admin host signs in the platform administrators and shows the platform pages (all domains, the monitor, the protocols); `ADMIN_ALLOW` is optional and covers every admin host: empty (the default, the owner's decision of 2026-12-03) the admin web is open to everyone. A domain's admin host is **open to the internet** behind the sign-in and the throttle (the admin web has no second factor yet). A platform page asked for on another host is a `403`.
+The same service answers on every admin host. **A session opened on a domain's admin host is limited to that domain's administrators** (the grants of `domain_admin_grants`); only the **platform domain's** admin host signs in the platform administrators and shows the platform pages (all domains, the monitor, the protocols); `ADMIN_ALLOW` is optional and covers every admin host: empty (the default, the owner's decision of 2026-12-03) the admin web is open to everyone. A domain's admin host is **open to the internet** behind the sign-in, the throttle and the second factor of those who turned it on in the webmail (docs/design-2fa.md). A platform page asked for on another host is a `403`.
 
 ## 8. The edge's rules
 

@@ -39,6 +39,8 @@ mod cert_check;
 mod host_cert_format;
 mod sni;
 mod tls;
+pub mod second_factor;
+pub mod totp;
 
 pub use budget::MemoryBudget;
 pub use change_feed::{ChangeFanout, ChangeFeedService};

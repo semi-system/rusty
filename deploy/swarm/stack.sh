@@ -154,6 +154,8 @@ conf_outbound() { head_common; printf '[outbound]\ndkim_dir = "/var/lib/rusty/dk
 conf_gc() { head_common; printf 'gc_grace_seconds = 604800\n\n[dns_check]\nenabled = true\n\n'; blk_unseal; blk_blob; blk_store gc; blk_metrics; }
 conf_admin() {
   printf 'hostname = "%s"\n\n[admin]\nlisten = "0.0.0.0:8080"\npublic_origin = "https://%s"\npublic_ips = ["%s"]\nallowed_peers = ["127.0.0.1/32"]\nallowed_hosts = ["tasks.edge", "edge"]\n' "$MAIL_HOST" "$ADMIN_HOST" "$(manager_public_ip)"
+  # The second factor turned on in the webmail is asked for here too (the same key).
+  [ -z "$WEBMAIL_HOST" ] || printf 'totp_key_file = "/etc/rusty-keys/totp.key"\n'
   # shortcut: off until the admin image that knows the key is deployed (ADMIN_PROXY=1): an older admin refuses the unknown key.
   [ "$ADMIN_PROXY" != 1 ] || printf 'proxy_protocol = true\n'
   if [ -n "$DNS_NAME_SERVERS" ]; then
@@ -560,7 +562,7 @@ gen_rusty_service() { # NAME ROLE-OF-DB NETWORKS(space) [TLS] [UNSEAL] [CONSTRAI
   y_secret "pg_$role"
   if [ "$name" != admin ] && [ "$name" != dav ] && [ "$name" != acme ]; then y_secret s3_access; y_secret s3_secret; fi
   if [ "$unseal" = 1 ]; then y_secret unseal_key /etc/rusty-keys/unseal.key; fi
-  [ "$name" != webmail ] || y_secret webmail_totp /etc/rusty-keys/totp.key
+  case "$name" in webmail) y_secret webmail_totp /etc/rusty-keys/totp.key ;; admin) [ -z "$WEBMAIL_HOST" ] || y_secret webmail_totp /etc/rusty-keys/totp.key ;; esac
   if [ "$tls" = 1 ]; then y_secret tls_cert /etc/rusty-tls/cert.pem; y_secret tls_key /etc/rusty-tls/key.pem; fi
   if [ "$kv" = 1 ]; then y_secret "kv_$name"; fi
   printf '    configs:\n'

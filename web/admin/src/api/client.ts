@@ -94,7 +94,7 @@ const CERT_REASONS: Record<string, MessageKey> = {
   'the certificate is not a PEM chain': 'error.cert.pem',
 };
 
-const KNOWN = new Set(['unauthorized', 'invalid', 'forbidden', 'not_found', 'exists', 'not_closed', 'not_empty', 'wrong_state', 'limit_reached', 'unsupported', 'throttled', 'busy', 'unavailable']);
+const KNOWN = new Set(['unauthorized', 'second_factor', 'invalid', 'forbidden', 'not_found', 'exists', 'not_closed', 'not_empty', 'wrong_state', 'limit_reached', 'unsupported', 'throttled', 'busy', 'unavailable']);
 
 /** The catalogue key of an error and its parameters. The server never sends text for people; the wording is ours. */
 export function errorMessage(e: unknown): { key: MessageKey; params: Record<string, number> } {
@@ -181,8 +181,9 @@ export class Client {
     }
   }
 
-  async signIn(address: string, password: string): Promise<Me> {
-    const me = await this.call<Me>('POST', '/api/v1/session', { address, password });
+  /** `code`: the second factor, sent once the server has asked for it. */
+  async signIn(address: string, password: string, code = ''): Promise<Me> {
+    const me = await this.call<Me>('POST', '/api/v1/session', code === '' ? { address, password } : { address, password, code });
     this.csrf = me.csrf;
     return me;
   }

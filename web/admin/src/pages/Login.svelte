@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { ApiError } from '../api/client';
   import type { App } from '../lib/app.svelte';
   import ErrorNote from '../lib/ErrorNote.svelte';
   import { t } from '../i18n';
@@ -7,6 +8,8 @@
   let { app }: { app: App } = $props();
   let address = $state('');
   let password = $state('');
+  let code = $state('');
+  let asked = $state(false);
   let busy = $state(false);
   let error = $state<unknown>(null);
   let first: HTMLInputElement | undefined = $state();
@@ -18,10 +21,16 @@
     busy = true;
     error = null;
     try {
-      app.signedIn(await app.client.signIn(address, password));
+      app.signedIn(await app.client.signIn(address, password, code.trim()));
     } catch (err) {
       error = err;
-      password = '';
+      code = '';
+      if (err instanceof ApiError && err.code === 'second_factor') {
+        asked = true;
+      } else {
+        password = '';
+        asked = false;
+      }
     } finally {
       busy = false;
     }
@@ -48,6 +57,12 @@
         {t('login.password')}
         <input bind:value={password} name="password" type="password" autocomplete="current-password" required />
       </label>
+      {#if asked}
+        <label>
+          {t('login.code')}
+          <input bind:value={code} name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required />
+        </label>
+      {/if}
       {#if error !== null}<ErrorNote {error} />{/if}
       <button type="submit" disabled={busy}>{busy ? t('login.submitting') : t('login.submit')}</button>
     </form>

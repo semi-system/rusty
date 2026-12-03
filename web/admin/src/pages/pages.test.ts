@@ -91,6 +91,17 @@ describe('sign-in', () => {
     expect(s.bodies.find((b) => b !== undefined)).toEqual({ address: 'root@example.org', password: 'pw' });
   });
 
+  it('asks for the code of the second factor and sends it with the same password', async () => {
+    const s = await loginPage({ 'POST /api/v1/session': [{ status: 401, body: { error: 'second_factor' } }, { status: 200, body: ME }] });
+    await fireEvent.input(screen.getByLabelText(t('login.address')), { target: { value: 'root@example.org' } });
+    await fireEvent.input(screen.getByLabelText(t('login.password')), { target: { value: 'pw' } });
+    await fireEvent.click(screen.getByRole('button', { name: t('login.submit') }));
+    await fireEvent.input(await screen.findByLabelText(t('login.code')), { target: { value: '123456' } });
+    await fireEvent.click(screen.getByRole('button', { name: t('login.submit') }));
+    expect(await screen.findByText(ME.address)).toBeTruthy();
+    expect(s.bodies.filter((b) => b !== undefined).at(-1)).toEqual({ address: 'root@example.org', password: 'pw', code: '123456' });
+  });
+
   it('shows one fixed message for a refusal and clears the password field', async () => {
     await loginPage({ 'POST /api/v1/session': { status: 401, body: { error: 'unauthorized' } } });
     const pw = screen.getByLabelText(t('login.password')) as HTMLInputElement;

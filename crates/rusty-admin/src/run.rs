@@ -84,7 +84,8 @@ pub async fn start(cfg: &StartupConfig, store: &Store, shutdown: CancellationTok
         None => Arc::new(AuthThrottle::from_limits(&cfg.limits)),
     };
     let authenticator = Arc::new(LocalAuthenticator::new(directory.clone()).await?);
-    let auth = AdminAuth::new(authenticator, directory.clone(), admins.clone(), sessions, throttle);
+    let second = rusty_svc::second_factor::SecondFactor::new(repos.totp.clone(), admin.totp_key_file.as_deref(), &rusty_svc::FileSecretSource::new())?;
+    let auth = AdminAuth::new(authenticator, directory.clone(), admins.clone(), sessions, throttle).with_second(second);
 
     // The setup page exists only while there is no platform administrator.
     let (gate, setup_token) = if admins.has_platform_admin().await? {

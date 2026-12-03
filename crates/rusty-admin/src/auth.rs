@@ -12,6 +12,7 @@ use std::sync::Arc;
 use rusty_core::{AccountId, DomainId, Result};
 use rusty_directory::{Authenticator, Directory};
 use rusty_store::AdminStore;
+use rusty_svc::second_factor::SecondFactor;
 use rusty_svc::{throttle_keys, RateLimiter, Verdict};
 
 use crate::session::{Session, SessionStore};
@@ -71,6 +72,8 @@ pub enum SignInError {
     Invalid,
     /// Too many sign-ins are being checked at once (password hashing is expensive).
     Busy,
+    /// The password was right, the account has a second factor and no right code came with it. Said only to someone who knew the password.
+    SecondFactor,
     /// The database or the session store could not answer.
     Unavailable,
 }
@@ -82,6 +85,7 @@ pub struct AdminAuth {
     admins: AdminStore,
     sessions: SessionStore,
     throttle: Arc<dyn RateLimiter>,
+    second: Option<SecondFactor>,
 }
 
 impl AdminAuth {
@@ -92,7 +96,13 @@ impl AdminAuth {
         sessions: SessionStore,
         throttle: Arc<dyn RateLimiter>,
     ) -> AdminAuth {
-        AdminAuth { authenticator, directory, admins, sessions, throttle }
+        AdminAuth { authenticator, directory, admins, sessions, throttle, second: None }
+    }
+
+    /// Ask accounts that have the second factor on (in the webmail) for its code at sign-in.
+    pub fn with_second(mut self, second: SecondFactor) -> AdminAuth {
+        self.second = Some(second);
+        self
     }
 
     pub fn sessions(&self) -> &SessionStore {
@@ -100,7 +110,7 @@ impl AdminAuth {
     }
 
     /// Check the credentials and open a session. Returns the session id (for the cookie) and the session.
-    pub async fn sign_in(&self, peer: IpAddr, address: &str, password: &str) -> std::result::Result<(String, Session), SignInError> {
+    pub async fn sign_in(&self, peer: IpAddr, address: &str, password: &str, code: Option<&str>) -> std::result::Result<(String, Session), SignInError> {
         let keys = throttle_keys(&self.directory, address).await;
         for k in &keys {
             if let Verdict::Blocked { retry_after_secs } = self.throttle.check(peer, k).await {
@@ -134,6 +144,17 @@ impl AdminAuth {
             }
             Err(_) => return Err(SignInError::Unavailable),
         };
+        // The second factor, when the account has it on: a missing code is the next step (not a failure), a wrong one counts like a wrong password. A key this service lacks refuses (`Unavailable`).
+        if let Some(second) = &self.second {
+            if second.enabled(account).await.map_err(|_| SignInError::Unavailable)? {
+                let Some(code) = code.filter(|c| !c.trim().is_empty()) else { return Err(SignInError::SecondFactor) };
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                if !second.check(account, code, now).await.map_err(|_| SignInError::Unavailable)? {
+                    fail(&keys).await;
+                    return Err(SignInError::SecondFactor);
+                }
+            }
+        }
         let label = rusty_directory::parse_address(address).map_or_else(|_| address.trim().to_ascii_lowercase(), |(l, d)| format!("{l}@{d}"));
         let opened = self.sessions.create(account, grant.domain, &label).await.map_err(|_| SignInError::Unavailable)?;
         for k in &keys {

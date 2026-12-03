@@ -98,7 +98,7 @@
   },
   "endpoints": [
     { "method": "GET", "path": "/mail/config-v1.1.xml", "auth": "none", "request": { "emailaddress": "string (query, optional)" }, "response": null, "status": 200, "note": "Mozilla autoconfig XML for mail clients (the platform's IMAP and submission servers), whatever the domain; served on port 80 for hosts autoconfig.*; 404 when no mail host is configured" },
-    { "method": "POST", "path": "/api/v1/session", "auth": "none", "request": { "address": "string", "password": "string" }, "response": "Me", "status": 200 },
+    { "method": "POST", "path": "/api/v1/session", "auth": "none", "request": { "address": "string", "password": "string", "code": "string (optional)" }, "response": "Me", "status": 200, "note": "401 second_factor when the account has one (turned on in the webmail) and no right code came" },
     { "method": "GET", "path": "/api/v1/session", "auth": "admin", "request": null, "response": "Me", "status": 200 },
     { "method": "DELETE", "path": "/api/v1/session", "auth": "admin", "request": null, "response": "Empty", "status": 200 },
     { "method": "GET", "path": "/api/v1/setup", "auth": "none", "request": null, "response": "SetupState", "status": 200, "note": "404 once a platform administrator exists" },

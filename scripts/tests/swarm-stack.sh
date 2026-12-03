@@ -318,6 +318,8 @@ grep -q 'url = "postgres://rusty_webmail@' "$we/webmail.toml" || fail "webmail: 
 wsvc="$(awk '/^  webmail:$/{f=1;next} /^  [a-z]/{f=0} f' "$wp")"
 grep -q 'totp_key_file = "/etc/rusty-keys/totp.key"' "$we/webmail.toml" || fail "webmail: no key for the second factor in its configuration"
 printf '%s\n' "$wsvc" | grep -q 'webmail_totp' || fail "webmail: the service does not mount the key of the second factor"
+grep -q 'totp_key_file = "/etc/rusty-keys/totp.key"' "$we/admin.toml" || fail "webmail: the admin web is not given the key of the second factor"
+awk '/^  admin:$/{f=1;next} /^  [a-z]/{f=0} f' "$wp" | grep -q 'webmail_totp' || fail "webmail: the admin web does not mount the key of the second factor"
 ! printf '%s\n' "$wsvc" | grep -q 'unseal_key' || fail "webmail: the service mounts the unsealing key"
 printf '%s\n' "$wsvc" | grep -q 'replicas: 1$' || fail "webmail: without Valkey the sessions are in the process: one task"
 ! grep -qx '  webmail:' "$tmp/prost.stack.yaml" || fail "a stack without WEBMAIL_HOST has a webmail"
