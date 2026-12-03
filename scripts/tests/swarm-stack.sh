@@ -423,6 +423,16 @@ grep -q '^\[unsealing\]' "$tmp/state-acmehosts/stack/etc/certs.toml" && grep -q 
 ! grep -q 'tenant_mail' "$ah" || fail "acmehosts: tenant mail hosts are routed without a webmail"
 scenario acmehostsweb "$EXT"$'\nACME_HOSTS=1\nTLS_MODE=acme\nCONTACT=ops@example.org\nWEBMAIL_HOST=webmail.example.org' "edge webmail acme" ""
 awk '/use_backend be_webmail if tenant_mail/{a=NR} /http-request deny deny_status 421/{d=NR} END{exit !(a && d && a < d)}' "$tmp/state-acmehostsweb/stack/etc/haproxy.cfg" || fail "acmehostsweb: tenant mail hosts do not reach the webmail before the refusal"
+awk '/use_backend be_admin if tenant_mail setup_path setup_method/{s=NR} /use_backend be_webmail if tenant_mail/{w=NR} END{exit !(s && w && s < w)}' "$tmp/state-acmehostsweb/stack/etc/haproxy.cfg" || fail "acmehostsweb: the auto-setup of a tenant mail host goes to the webmail"
+! grep -q 'be_dav if tenant_mail' "$tmp/state-acmehostsweb/stack/etc/haproxy.cfg" || fail "acmehostsweb: a DAV route without DAV=1"
+scenario acmehostsdav "$EXT"$'
+ACME_HOSTS=1
+TLS_MODE=acme
+CONTACT=ops@example.org
+WEBMAIL_HOST=webmail.example.org
+DAV=1' "edge webmail dav acme" ""
+awk '/use_backend be_dav if tenant_mail dav_path/{d=NR} /use_backend be_webmail if tenant_mail/{w=NR} END{exit !(d && w && d < w)}' "$tmp/state-acmehostsdav/stack/etc/haproxy.cfg" || fail "acmehostsdav: /dav/ on a tenant mail host does not reach the DAV service"
+! grep -qE '#TENANT|#DAV' "$tmp/state-acmehostsdav/stack/etc/haproxy.cfg" || fail "acmehostsdav: a marker is left"
 echo "  ok    the edge's host certificates (directory, export job)"
 scenario acmehostsself "$EXT"$'\nACME_HOSTS=1\nTLS_MODE=self' "edge acme" ""
 haproxy_check acmehostsself
