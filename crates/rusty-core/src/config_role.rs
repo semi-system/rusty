@@ -87,7 +87,7 @@ impl Role {
             Role::Webmail => &["blob_dir", "blob_s3", "unsealing", "max_message_bytes", "tls", "valkey", "webmail"],
             Role::Dav => &["tls", "valkey", "dav"],
             Role::Dns => &["dns"],
-            Role::Acme => &["sealing", "unsealing", "acme"],
+            Role::Acme => &["sealing", "acme"],
         }
     }
 

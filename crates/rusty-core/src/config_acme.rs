@@ -36,6 +36,8 @@ pub struct AcmeConfig {
     /// DNS names whose addresses may connect as well, resolved again every few seconds. At most 8.
     #[serde(default)]
     pub allowed_hosts: Vec<String>,
+    /// Where the account with the authority is kept between starts (0600, made on the first start): the account key. Losing it only makes a new account.
+    pub account_file: PathBuf,
     /// A CA file for a certificate authority that is not publicly trusted (a test server).
     #[serde(default)]
     pub root_ca: Option<PathBuf>,
@@ -43,7 +45,7 @@ pub struct AcmeConfig {
 
 impl AcmeConfig {
     pub(crate) fn validate(&self) -> Result<()> {
-        let invalid = |why: &str| Err(Error::Invalid(why.to_owned().into()));
+        let invalid = |why: &str| Err(Error::Invalid(why.to_owned()));
         let url = &self.directory_url;
         if !url.starts_with("https://") || url.len() > 200 || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
             return invalid("acme.directory_url must be an https URL of at most 200 characters");
@@ -52,6 +54,9 @@ impl AcmeConfig {
             if c.len() > 254 || c.split_once('@').is_none_or(|(l, d)| l.is_empty() || d.is_empty()) || c.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
                 return invalid("acme.contact must be an e-mail address");
             }
+        }
+        if !self.account_file.is_absolute() {
+            return invalid("acme.account_file must be an absolute path");
         }
         if self.public_ips.is_empty() || self.public_ips.len() > 16 {
             return invalid("acme.public_ips must hold the 1 to 16 public addresses of the platform");

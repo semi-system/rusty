@@ -1,0 +1,30 @@
+[package]
+name = "rusty-acmed"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# The certificate service of the host names as its own process (docs/design-tenant-hosts.md, section 5).
+[dependencies]
+rusty-acme = { path = "../rusty-acme" }
+rusty-core = { path = "../rusty-core" }
+rusty-http = { path = "../rusty-http" }
+rusty-runtime = { path = "../rusty-runtime" }
+rusty-seal = { path = "../rusty-seal" }
+rusty-store = { path = "../rusty-store" }
+rusty-svc = { path = "../rusty-svc" }
+tokio = { workspace = true, features = ["sync", "rt-multi-thread", "macros", "time", "net", "io-util"] }
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+rusty-store = { path = "../rusty-store", features = ["test-fixtures"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "net", "io-util"] }
+
+[[bin]]
+name = "rusty-acme"
+path = "src/main.rs"

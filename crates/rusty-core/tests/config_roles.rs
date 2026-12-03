@@ -49,6 +49,7 @@ mail_host = \"mail.example.org\"
 "),
     ("acme", "[acme]
 public_ips = [\"192.0.2.1\"]
+account_file = \"/var/lib/rusty-acme/account.json\"
 "),
 ];
 
@@ -64,7 +65,7 @@ fn allowed(role: Role) -> &'static [&'static str] {
         Role::Webmail => &["hostname", "log_level", "log_format", "store", "limits", "metrics", "blob_dir", "blob_s3", "unsealing", "max_message_bytes", "tls", "valkey", "webmail"],
         Role::Dav => &["hostname", "log_level", "log_format", "store", "limits", "metrics", "tls", "valkey", "dav"],
         Role::Dns => &["hostname", "log_level", "log_format", "store", "limits", "metrics", "dns"],
-        Role::Acme => &["hostname", "log_level", "log_format", "store", "limits", "metrics", "sealing", "unsealing", "acme"],
+        Role::Acme => &["hostname", "log_level", "log_format", "store", "limits", "metrics", "sealing", "acme"],
     }
 }
 
