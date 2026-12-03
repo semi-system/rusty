@@ -80,6 +80,7 @@ async fn build(with_sealing: bool) -> Rig {
     let (unseal_key, seal_key) = rusty_seal::generate();
     let fx = rusty_store::fixtures::Fixtures::admin_of(&db, &store).await;
     let repos = store.repos();
+    let hosts = repos.hosts.clone();
     let services = Services {
         dns: rusty_store::DnsStore::with_repo(repos.dns.clone()),
         dns_zone: repos.dns_zone.clone(),
@@ -103,7 +104,7 @@ async fn build(with_sealing: bool) -> Rig {
         sealing: with_sealing.then_some(seal_key),
         mail: Some(MailSettings { host: "mail.example.org".into(), public_ips: vec!["203.0.114.5".parse().unwrap()], spf_include: None, name_servers: vec!["ns1.platform.example".into(), "ns2.platform.example".into()] }),
     };
-    let app = Arc::new(AdminApp::new(auth, dir.clone(), admins.clone(), None, ORIGIN, SessionConfig::default()).with_services(services).with_live(rusty_admin::live::Hub::with_timing(Duration::from_millis(300), Duration::from_millis(200))));
+    let app = Arc::new(AdminApp::new(auth, dir.clone(), admins.clone(), None, ORIGIN, SessionConfig::default()).with_services(services).with_hosts(hosts).with_live(rusty_admin::live::Hub::with_timing(Duration::from_millis(300), Duration::from_millis(200))));
     let router = rusty_admin::autoconfig::routes(app.clone(), rusty_admin::dns::routes(app.clone(), outbound_routes(app.clone(), storage_routes(app.clone(), manage_routes(app.clone(), session_routes(app.clone(), Router::new()))))));
     let router = rusty_admin::hosts::routes(app.clone(), router);
     let router = rusty_admin::backup::routes(app.clone(), router);
@@ -157,8 +158,9 @@ impl Reply {
 }
 
 pub async fn send(addr: SocketAddr, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Reply {
-    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: admin.example.org\r\nConnection: close\r\nContent-Length: {}\r\n", body.len());
-    for (n, v) in headers {
+    let host = headers.iter().find(|(n, _)| *n == "Host").map_or("admin.example.org", |(_, v)| *v);
+    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: {}\r\n", body.len());
+    for (n, v) in headers.iter().filter(|(n, _)| *n != "Host") {
         req.push_str(&format!("{n}: {v}\r\n"));
     }
     req.push_str("\r\n");
