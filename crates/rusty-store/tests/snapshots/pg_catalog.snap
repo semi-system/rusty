@@ -209,6 +209,8 @@ COLUMN domain_hosts.created_at bigint nullable=NO identity=NO/ collation= defaul
 COLUMN domain_hosts.updated_at bigint nullable=NO identity=NO/ collation= default=
 COLUMN domain_hosts.cert_source text nullable=NO identity=NO/ collation=C default='none'::text
 COLUMN domain_hosts.cert_not_after bigint nullable=YES identity=NO/ collation= default=
+COLUMN domain_hosts.acme_failures integer nullable=NO identity=NO/ collation= default=0
+COLUMN domain_hosts.acme_last_attempt bigint nullable=YES identity=NO/ collation= default=
 COLUMN domain_relays.domain_id bigint nullable=NO identity=NO/ collation= default=
 COLUMN domain_relays.host text nullable=NO identity=NO/ collation=C default=
 COLUMN domain_relays.port integer nullable=NO identity=NO/ collation= default=
@@ -735,6 +737,8 @@ CONSTRAINT domain_dns_state.domain_dns_state_seen_valid CHECK (last_seen_value I
 CONSTRAINT domain_dns_state.domain_dns_state_status_since_not_null NOT NULL status_since
 CONSTRAINT domain_dns_state.domain_dns_state_status_valid CHECK (last_status = ANY (ARRAY['ok'::text, 'missing'::text, 'mismatch'::text, 'warning'::text, 'pending'::text]))
 CONSTRAINT domain_dns_state.domain_dns_state_type_valid CHECK (record_type = ANY (ARRAY['MX'::text, 'A'::text, 'AAAA'::text, 'TXT'::text, 'SRV'::text, 'PTR'::text, 'CNAME'::text]))
+CONSTRAINT domain_hosts.domain_hosts_acme_failures_not_null NOT NULL acme_failures
+CONSTRAINT domain_hosts.domain_hosts_acme_failures_valid CHECK (acme_failures >= 0)
 CONSTRAINT domain_hosts.domain_hosts_cert_source_not_null NOT NULL cert_source
 CONSTRAINT domain_hosts.domain_hosts_cert_source_valid CHECK (cert_source = ANY (ARRAY['none'::text, 'uploaded'::text, 'acme'::text]))
 CONSTRAINT domain_hosts.domain_hosts_created_at_not_null NOT NULL created_at

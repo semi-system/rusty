@@ -124,3 +124,20 @@ async fn the_certificate_uploaded_for_a_host_name_goes_when_the_name_goes_or_cha
     dir.delete_domain(two).await.unwrap();
     assert!(!has("mail.two.test").await, "the domain went: so did the certificate");
 }
+
+#[tokio::test]
+async fn the_certificate_service_keeps_its_failures_and_its_last_attempt_per_name() {
+    let Some(url) = pg_admin_url() else { return };
+    let db = PgTestDb::create_with_roles(&url).await;
+    let store = Store::open(StoreConfig::postgres(db.role_url("rusty_app"))).await.unwrap();
+    let hosts = store.repos().hosts.clone();
+    let dir = store.repos().directory.clone();
+    let one = dir.create_domain("one.test").await.unwrap();
+    let fresh = hosts.set(one, "mail", "mail.one.test", None).await.unwrap();
+    assert_eq!((fresh.acme_failures, fresh.acme_last_attempt), (0, None), "a new name has no failures and no attempt");
+    assert!(hosts.record_acme("mail.one.test", 3, Some(1_700_000_000)).await.unwrap());
+    let got = hosts.by_host("mail.one.test").await.unwrap().unwrap();
+    assert_eq!((got.acme_failures, got.acme_last_attempt), (3, Some(1_700_000_000)));
+    assert!(!hosts.record_acme("nobody.test", 1, None).await.unwrap());
+    assert!(hosts.record_acme("mail.one.test", -1, None).await.is_err(), "the table refuses a negative count");
+}

@@ -23,6 +23,9 @@ pub struct HostRow {
     pub cert_source: String,
     /// When that certificate ends (unix seconds).
     pub cert_not_after: Option<i64>,
+    /// Orders that failed in a row for this name (the certificate service's backoff) and when it last tried.
+    pub acme_failures: i32,
+    pub acme_last_attempt: Option<i64>,
 }
 
 #[async_trait]
@@ -38,6 +41,8 @@ pub trait HostsRepo: Send + Sync {
     async fn by_host(&self, host: &str) -> Result<Option<HostRow>>;
     /// Every host of every domain, by name: what the services and the edge read.
     async fn all(&self) -> Result<Vec<HostRow>>;
+    /// Record the certificate service's state for a name: failures in a row and the time of its last attempt. Whether there is such a host.
+    async fn record_acme(&self, host: &str, failures: i32, last_attempt: Option<i64>) -> Result<bool>;
     /// Record the certificate a host has: its source (`uploaded` or `acme`) and its end, and the host is `ready`; `none` takes it back to `pending`. Whether there is such a host.
     async fn set_certificate(&self, host: &str, source: &str, not_after: Option<i64>, now: Option<i64>) -> Result<bool>;
     /// Set the state of a host; whether there is such a host (`Error::Invalid` for a state the table refuses).
@@ -51,11 +56,12 @@ pub(crate) mod sql {
         cert_source = CASE WHEN domain_hosts.host = excluded.host THEN domain_hosts.cert_source ELSE 'none' END, \
         cert_not_after = CASE WHEN domain_hosts.host = excluded.host THEN domain_hosts.cert_not_after ELSE NULL END, \
         updated_at = excluded.updated_at \
-        RETURNING host, domain_id, kind, state, created_at, updated_at, cert_source, cert_not_after";
+        RETURNING host, domain_id, kind, state, created_at, updated_at, cert_source, cert_not_after, acme_failures, acme_last_attempt";
     pub const REMOVE: &str = "DELETE FROM domain_hosts WHERE domain_id = $1 AND kind = $2";
-    pub const OF_DOMAIN: &str = "SELECT host, domain_id, kind, state, created_at, updated_at, cert_source, cert_not_after FROM domain_hosts WHERE domain_id = $1 ORDER BY kind DESC";
-    pub const BY_HOST: &str = "SELECT host, domain_id, kind, state, created_at, updated_at, cert_source, cert_not_after FROM domain_hosts WHERE host = $1";
-    pub const ALL: &str = "SELECT host, domain_id, kind, state, created_at, updated_at, cert_source, cert_not_after FROM domain_hosts ORDER BY host";
+    pub const OF_DOMAIN: &str = "SELECT host, domain_id, kind, state, created_at, updated_at, cert_source, cert_not_after, acme_failures, acme_last_attempt FROM domain_hosts WHERE domain_id = $1 ORDER BY kind DESC";
+    pub const BY_HOST: &str = "SELECT host, domain_id, kind, state, created_at, updated_at, cert_source, cert_not_after, acme_failures, acme_last_attempt FROM domain_hosts WHERE host = $1";
+    pub const ALL: &str = "SELECT host, domain_id, kind, state, created_at, updated_at, cert_source, cert_not_after, acme_failures, acme_last_attempt FROM domain_hosts ORDER BY host";
+    pub const RECORD_ACME: &str = "UPDATE domain_hosts SET acme_failures = $2, acme_last_attempt = $3 WHERE host = $1";
     pub const SET_CERT: &str = "UPDATE domain_hosts SET cert_source = $2, cert_not_after = $3, state = CASE WHEN $2 = 'none' THEN 'pending' ELSE 'ready' END, updated_at = COALESCE($4, {NOW}) WHERE host = $1";
     pub const SET_STATE: &str = "UPDATE domain_hosts SET state = $2, updated_at = COALESCE($3, {NOW}) WHERE host = $1";
 }
