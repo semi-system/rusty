@@ -88,7 +88,7 @@ pub struct PgSecurity {
     /// Refuse a role that is not a plain runtime role (superuser, DDL rights, TRUNCATE, writes on
     /// the address registry) or has no statement / idle-in-transaction timeout of its own.
     pub verify_role: bool,
-    /// `url` is a connection pooler in transaction mode: no server-side prepared statements (they live in one server connection, and the next statement may run in another).
+    /// `url` is a connection pooler in transaction mode. The pooler must track named prepared statements (PgBouncer 1.21 or later with `max_prepared_statements` above 0).
     pub pooler: bool,
     /// The database itself, for the connections that need a session (the change feed): used when `pooler` is set, else the main URL serves.
     pub direct_url: Option<String>,
@@ -141,10 +141,8 @@ pub(crate) fn connect_options(url: &str, security: &PgSecurity) -> Result<PgConn
     if let Some(p) = &security.password {
         options = options.password(&p.0);
     }
-    if security.pooler {
-        // Behind a transaction pooler a named prepared statement made on one server connection is missing on the next: every statement is sent unprepared.
-        options = options.statement_cache_capacity(0);
-    }
+    // Behind a transaction pooler the statement cache stays ON. With it off sqlx uses the unnamed statement, which it parses in one round trip and binds in the next; the pooler may give the second one to
+    // another server connection ("bind message supplies N parameters, but prepared statement \"\" requires M"). A NAMED statement is what PgBouncer (1.21 or later, `max_prepared_statements`) keeps track of.
     let host = options.get_host().to_owned();
     let local = host.starts_with('/') || is_loopback_host(&host);
     if !local && !matches!(options.get_ssl_mode(), PgSslMode::VerifyFull) && !security.allow_unverified_tls {

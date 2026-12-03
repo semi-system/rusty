@@ -133,7 +133,7 @@ What this means for the code and the deployment (none of it exists yet):
   small privileged lookup role) or a generated user list. Server connections are pooled per (database, role): the number of
   server connections is the SUM over roles of their `default_pool_size`, set per role.
 - **Prepared statements, the real risk (not verified).** sqlx keeps a cache of server-side prepared statements per connection.
-  Behind a transaction pooler that needs PgBouncer 1.21 or later with `max_prepared_statements`, or the cache switched off.
+  Behind a transaction pooler that needs PgBouncer 1.21 or later with `max_prepared_statements`. Switching the cache off is NOT an alternative: sqlx then parses and binds the unnamed statement in two round trips, which a transaction pooler may send to two different server connections (found 2026-12-03, the red PgBouncer job).
   Nothing here has been tried with sqlx 0.9. This must be proven before the default is relied upon: run the **whole test
   suite through PgBouncer in CI** (the test harness keeps a direct admin URL for `CREATE DATABASE` and the migrator, and a pooled URL
   for the code under test), the long-planned PG8a.
