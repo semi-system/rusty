@@ -2671,7 +2671,9 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "bytes",
+ "hmac",
  "proptest",
+ "rand_core 0.6.4",
  "rcgen",
  "rustix",
  "rustls",
@@ -2684,6 +2686,7 @@ dependencies = [
  "rusty-valkey",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "tempfile",
  "tokio",
@@ -2692,6 +2695,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "x509-parser",
+ "zeroize",
 ]
 
 [[package]]
@@ -2714,7 +2718,6 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "hex",
- "hmac",
  "rand_core 0.6.4",
  "rusty-core",
  "rusty-dav",
@@ -2729,13 +2732,11 @@ dependencies = [
  "rusty-valkey",
  "serde",
  "serde_json",
- "sha1",
  "sha2",
  "tempfile",
  "tokio",
  "tokio-util",
  "tracing",
- "zeroize",
 ]
 
 [[package]]

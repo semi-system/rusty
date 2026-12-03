@@ -38,6 +38,9 @@ BEGIN
       domain_dkim_keys, dkim_retirements, domain_dns_config, domain_dns_event, domain_dns_state, domain_relays, domain_dns_extra, domain_hosts, domain_backups, domain_backup_runs, admin_grants, jobs TO rusty_admin;
     GRANT SELECT ON address_owners, _sqlx_migrations, schema_compat TO rusty_admin;
     GRANT SELECT ON service_heartbeats TO rusty_admin;   -- the monitor page
+    GRANT SELECT ON totp TO rusty_admin;   -- the second factor of the admin sign-in (docs/design-2fa.md): checked here, turned on and off in the webmail
+    GRANT UPDATE (last_step) ON totp TO rusty_admin;
+    GRANT SELECT, DELETE ON totp_recovery TO rusty_admin;
     GRANT SELECT, INSERT, UPDATE ON platform_settings TO rusty_admin;   -- the protocol switches (docs/design-protocols.md)
     GRANT EXECUTE ON FUNCTION rs_heartbeat(text, text, text, bigint, text, text) TO rusty_admin;
     GRANT SELECT, INSERT ON folders TO rusty_admin;   -- an account is made with its system folders

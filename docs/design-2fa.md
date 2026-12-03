@@ -37,3 +37,7 @@ own, used for this and nothing else:
 ## Not in this design
 
 Hardware keys (WebAuthn), SMS, push approval, remembering a browser for thirty days. The admin web has its own sign-in and its own 2FA question, later.
+
+## The admin web (2026-12-03)
+
+An administrator whose account has the factor on (turned on in the webmail) is asked for its code at the admin sign-in too: a missing or wrong code is `401 second_factor`, a wrong one counts for the throttle, and without the key (`[admin] totp_key_file`, the webmail's; Swarm mounts it) such an account cannot sign in. The admin web does not turn the factor on or off.

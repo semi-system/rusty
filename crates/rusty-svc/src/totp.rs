@@ -19,7 +19,7 @@ pub fn code(secret: &[u8], step: u64) -> u32 {
     mac.update(&step.to_be_bytes());
     let digest = mac.finalize().into_bytes();
     let offset = usize::from(digest.last().copied().unwrap_or(0) & 0x0f);
-    let word = digest.get(offset..offset + 4).map_or(0, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) & 0x7fff_ffff);
+    let word = digest.get(offset..offset + 4).and_then(|b| <[u8; 4]>::try_from(b).ok()).map_or(0, |b| u32::from_be_bytes(b) & 0x7fff_ffff);
     word % 1_000_000
 }
 
@@ -64,6 +64,11 @@ pub fn base32_decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The letter of the low five bits.
+fn base32_char(v: u32) -> char {
+    char::from(BASE32.get(usize::try_from(v & 31).unwrap_or(0)).copied().unwrap_or(b'A'))
+}
+
 pub fn base32(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 8 / 5 + 1);
     let (mut acc, mut bits) = (0u32, 0u32);
@@ -72,11 +77,11 @@ pub fn base32(bytes: &[u8]) -> String {
         bits += 8;
         while bits >= 5 {
             bits -= 5;
-            out.push(char::from(BASE32[usize::try_from((acc >> bits) & 31).unwrap_or(0)]));
+            out.push(base32_char(acc >> bits));
         }
     }
     if bits > 0 {
-        out.push(char::from(BASE32[usize::try_from((acc << (5 - bits)) & 31).unwrap_or(0)]));
+        out.push(base32_char(acc << (5 - bits)));
     }
     out
 }

@@ -47,10 +47,16 @@ pub struct AdminConfig {
     /// More origins the admin web is reached by (the same page on another port, for example the Prost pilot beside HAProxy): a state-changing request may carry any of them in `Origin`. At most 4, each as `public_origin`.
     #[serde(default)]
     pub extra_origins: Vec<String>,
+    /// The key file of the webmail's second factor (`[webmail] totp_key_file`): with it, an administrator who turned the factor on in the webmail is asked for its code. Without it such an account cannot sign in here.
+    #[serde(default)]
+    pub totp_key_file: Option<std::path::PathBuf>,
 }
 
 impl AdminConfig {
     pub(crate) fn validate(&self) -> Result<()> {
+        if self.totp_key_file.as_ref().is_some_and(|p| !p.is_absolute()) {
+            return Err(Error::Invalid("admin.totp_key_file must be an absolute path".into()));
+        }
         if !valid_origin(&self.public_origin) {
             return Err(Error::Invalid("admin.public_origin must be https://host or https://host:port in lower case, with no path".into()));
         }

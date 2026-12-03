@@ -229,6 +229,9 @@ fn body<T: for<'de> Deserialize<'de>>(req: &Request) -> Result<T, Response> {
 struct SignInBody {
     address: String,
     password: String,
+    /// The code of the second factor (or a recovery code), when the account has one.
+    #[serde(default)]
+    code: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -290,7 +293,10 @@ async fn sign_in(app: &AdminApp, req: Request) -> Response {
     if b.address.len() > MAX_ADDRESS || b.password.len() > MAX_PASSWORD {
         return error(400, "invalid");
     }
-    match app.auth.sign_in(req.peer.addr.ip(), &b.address, &b.password).await {
+    if b.code.as_ref().is_some_and(|c| c.len() > 64) {
+        return error(400, "invalid");
+    }
+    match app.auth.sign_in(req.peer.addr.ip(), &b.address, &b.password, b.code.as_deref()).await {
         Ok((id, s)) => {
             let scope = s.domain_id().map_or(Scope::Platform, Scope::Domain);
             // The same answer as a wrong password: which domain an account administers is not said on another domain's host.
@@ -304,6 +310,7 @@ async fn sign_in(app: &AdminApp, req: Request) -> Response {
         }
         Err(SignInError::Throttled { retry_after_secs }) => error(429, "throttled").with_header("retry-after", retry_after_secs.max(1).to_string()),
         Err(SignInError::Invalid) => error(401, "unauthorized"),
+        Err(SignInError::SecondFactor) => error(401, "second_factor"),
         Err(SignInError::Busy | SignInError::Unavailable) => error(503, "busy"),
     }
 }
@@ -397,7 +404,7 @@ async fn setup(app: &AdminApp, req: Request) -> Response {
     }
     gate.consume();
     // Signed in at once, through the normal path (and its throttle).
-    match app.auth.sign_in(peer, &b.address, &b.password).await {
+    match app.auth.sign_in(peer, &b.address, &b.password, None).await {
         Ok((id, s)) => with_cookie(json(201, &me(&s, Scope::Platform)), &id, &app.session_cfg),
         Err(_) => json(201, &serde_json::json!({ "created": true })),
     }

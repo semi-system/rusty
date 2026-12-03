@@ -278,6 +278,7 @@ export const en = {
   'login.title': 'Sign in',
   'login.address': 'E-mail address',
   'login.password': 'Password',
+  'login.code': 'Code from your authenticator app, or a recovery code',
   'login.submit': 'Sign in',
   'login.submitting': 'Signing in…',
 
@@ -718,6 +719,7 @@ export const en = {
   'storage.check.unknown': 'The test failed.',
 
   'error.unauthorized': 'The address or the password is not right.',
+  'error.second_factor': 'Enter the code of your second factor. If you did, that code was not accepted.',
   'error.invalid': 'Some of what was entered is not valid.',
   'error.forbidden': 'This action is not allowed.',
   'error.not_found': 'Not found.',
