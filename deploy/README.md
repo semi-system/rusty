@@ -7,7 +7,7 @@ behavior suite is the required go/no-go gate before production use.
 ## Run locally
 
 Prerequisites: WSL/Linux, Docker Compose, OpenSSL, and the repository's pinned
-Rust 1.99.1 toolchain.
+Rust 1.100.0 toolchain.
 
 ```sh
 bash scripts/gen-test-certs.sh

@@ -12,7 +12,7 @@ from `github.repository` (lower-cased for the registry). The crates and binaries
 
 `deploy/docker/Dockerfile` is a multi-stage build:
 
-* **Compile stage** (`rust:1.99.1-alpine3.22`, pinned by digest): always runs on the build platform and
+* **Compile stage** (`rust:1.100.0-alpine3.22`, pinned by digest): always runs on the build platform and
   cross-compiles to `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl`, so the arm64 image is
   not compiled under QEMU. The only C code (ring) is compiled with zig 0.15.2 acting
   as the C compiler and linker for the musl target (tarballs pinned by SHA-256 in the Dockerfile).

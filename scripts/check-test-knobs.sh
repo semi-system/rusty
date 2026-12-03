@@ -92,7 +92,7 @@ rlib_of() { # features (may be empty) [target]
   [ -z "$target" ] || args=(--target "$target")
   [ -z "$feat" ] || args+=(--features "$feat")
   cargo build -p rusty-store --release --lib "${args[@]}" --message-format=json 2>/dev/null \
-    | { grep -o '"[^"]*/deps/librusty_store-[^"]*.rmeta"' || true; } | tail -1 | tr -d '"' | sed 's/.rmeta$/.rlib/'
+    | { grep -o '"[^"]*/librusty_store-[^"]*.rmeta"' || true; } | tail -1 | tr -d '"' | sed 's/.rmeta$/.rlib/'   # deps/ before cargo 1.100, build/<crate>/<hash>/out/ since
 }
 
 symbols_check() {
