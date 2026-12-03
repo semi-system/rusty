@@ -100,7 +100,8 @@ fn record(r: &Record) -> Option<WireRecord> {
             s.minimum,
         )),
         Rdata::Mx { preference, host } => RData::MX(MX::new(*preference, name(host)?)),
-        Rdata::Txt(parts) => RData::TXT(TXT::new(parts.clone())),
+        // A part over 255 bytes (the limit of one TXT string) makes no record rather than a malformed one.
+        Rdata::Txt(parts) => RData::TXT(TXT::try_new(parts.iter().map(|p| p.clone().into_bytes())).ok()?),
         Rdata::Srv { priority, weight, port, target } => RData::SRV(SRV::new(*priority, *weight, *port, name(target)?)),
         // CAA is not served yet: the zones do not produce it.
         Rdata::Caa { .. } => return None,
