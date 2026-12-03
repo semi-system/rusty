@@ -347,7 +347,8 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
     }))
 }
 
-async fn export_certs(cfg: &StartupConfig, store: &Store, dir: &std::path::Path) -> rusty_core::Result<usize> {
+/// `certs export DIR`: every host name's certificate as `DIR/<host>.pem`; how many.
+pub async fn export_certs(cfg: &StartupConfig, store: &Store, dir: &std::path::Path) -> rusty_core::Result<usize> {
     use rusty_svc::CertSource;
     let secrets = rusty_svc::FileSecretSource::new();
     let Some(unsealer) = crate::daemon::unsealer_of(cfg, &secrets)? else { return Err(rusty_core::Error::Invalid("set [unsealing] key_files: the certificates are sealed".into())) };
@@ -474,35 +475,3 @@ fn serde_error(e: &CtlError) -> String {
     serde_json::json!({ "error": e.to_string() }).to_string()
 }
 
-#[cfg(test)]
-mod export_tests {
-    use std::os::unix::fs::PermissionsExt;
-
-    use super::*;
-    use rusty_store::fixtures::pg_db::{pg_admin_url, PgTestDb};
-    use rusty_store::StoreConfig;
-
-    #[tokio::test]
-    async fn a_sealed_certificate_comes_out_as_a_pem_file_and_the_key_is_required() {
-        let db = PgTestDb::create(&pg_admin_url().expect("RUSTY_TEST_PG_URL is not set")).await;
-        let store = Store::open(StoreConfig::postgres(db.url())).await.unwrap();
-        let (unsealing, sealing) = rusty_seal::generate();
-        let sealed = rusty_svc::seal_host_cert_for(&sealing, rusty_svc::HOST_CERT_ACME_PURPOSE, "mail.a.test", "CHAIN\n", "KEY\n").unwrap();
-        rusty_store::SealedWriter::with_repo(store.repos().sealed.clone())
-            .put(rusty_svc::HOST_CERT_KIND, rusty_svc::host_id("mail.a.test"), rusty_svc::HOST_CERT_ACME_PURPOSE, &sealing.id().to_hex(), &sealed)
-            .await
-            .unwrap();
-        let tmp = tempfile::tempdir().unwrap();
-        let key = tmp.path().join("unseal.key");
-        std::fs::write(&key, unsealing.to_text().as_bytes()).unwrap();
-        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let out = tmp.path().join("hosts");
-
-        let base = "blob_dir = \"/a/blobs\"\nstore = { url = \"postgres://rusty_gc@db.internal:5432/rusty\", password_file = \"/run/secrets/pg\" }\n";
-        let none = StartupConfig::from_toml_str(base).unwrap();
-        assert!(export_certs(&none, &store, &out).await.is_err(), "without the key nothing is written");
-        let cfg = StartupConfig::from_toml_str(&format!("{base}[unsealing]\nkey_files = [\"{}\"]\n", key.display())).unwrap();
-        assert_eq!(export_certs(&cfg, &store, &out).await.unwrap(), 1);
-        assert_eq!(std::fs::read_to_string(out.join("mail.a.test.pem")).unwrap(), "CHAIN\nKEY\n");
-    }
-}
