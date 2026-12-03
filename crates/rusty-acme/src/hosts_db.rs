@@ -7,7 +7,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rusty_core::Result;
 use rusty_store::{HostRow, HostsRepo, SealedWriter};
-use rusty_svc::{host_id, seal_host_cert, HOST_CERT_KIND, HOST_CERT_PURPOSE};
+use rusty_svc::{host_id, seal_host_cert_for, HOST_CERT_ACME_PURPOSE, HOST_CERT_KIND};
 
 use crate::service::{fresh, HostEntry, Hosts, Issued};
 use crate::{State, Work};
@@ -41,8 +41,8 @@ impl Hosts for DbHosts {
     }
 
     async fn store(&self, host: &str, issued: &Issued) -> Result<()> {
-        let sealed = seal_host_cert(&self.sealing, host, &issued.cert_pem, &issued.key_pem)?;
-        self.sealed.put(HOST_CERT_KIND, host_id(host), HOST_CERT_PURPOSE, &self.sealing.id().to_hex(), &sealed).await?;
+        let sealed = seal_host_cert_for(&self.sealing, HOST_CERT_ACME_PURPOSE, host, &issued.cert_pem, &issued.key_pem)?;
+        self.sealed.put(HOST_CERT_KIND, host_id(host), HOST_CERT_ACME_PURPOSE, &self.sealing.id().to_hex(), &sealed).await?;
         self.hosts.set_certificate(host, "acme", Some(issued.not_after), None).await?;
         Ok(())
     }

@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use rusty_core::Result;
 use rusty_store::SealedReader;
-use rusty_svc::{clean_host, open_host_cert, open_host_cert_by_id, seal_host_cert, CertSource, HostCert, HOST_CERT_KIND, HOST_CERT_PURPOSE};
+use rusty_svc::{clean_host, open_host_cert, open_host_cert_by_id_for, seal_host_cert, CertSource, HostCert, HOST_CERT_ACME_PURPOSE, HOST_CERT_KIND, HOST_CERT_PURPOSE};
 
 use crate::client::S3Client;
 
@@ -89,11 +89,15 @@ impl DbCertSource {
 #[async_trait]
 impl CertSource for DbCertSource {
     async fn certs(&self) -> Result<Vec<HostCert>> {
-        let mut out = Vec::new();
-        for row in self.reader.list_kind(HOST_CERT_KIND, HOST_CERT_PURPOSE).await? {
-            match open_host_cert_by_id(&self.unsealer, row.owner_id, &row.sealed) {
-                Some(c) => out.push(c),
-                None => tracing::warn!("an uploaded certificate did not open and is skipped"),
+        let mut out: Vec<HostCert> = Vec::new();
+        // Uploaded first: for a host with both, the certificate a person put there wins over the ordered one.
+        for purpose in [HOST_CERT_PURPOSE, HOST_CERT_ACME_PURPOSE] {
+            for row in self.reader.list_kind(HOST_CERT_KIND, purpose).await? {
+                match open_host_cert_by_id_for(&self.unsealer, purpose, row.owner_id, &row.sealed) {
+                    Some(c) if out.iter().any(|o| o.host == c.host) => {}
+                    Some(c) => out.push(c),
+                    None => tracing::warn!("a stored certificate did not open and is skipped"),
+                }
             }
         }
         Ok(out)

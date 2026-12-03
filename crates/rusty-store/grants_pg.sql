@@ -84,7 +84,7 @@ BEGIN
   SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position) INTO cols
     FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = 'accounts' AND column_name <> 'password_hash';
-  FOREACH r IN ARRAY ARRAY['rusty_smtp_in', 'rusty_submission', 'rusty_imap', 'rusty_outbound', 'rusty_gc', 'rusty_webmail', 'rusty_dav', 'rusty_dns'] LOOP
+  FOREACH r IN ARRAY ARRAY['rusty_smtp_in', 'rusty_submission', 'rusty_imap', 'rusty_outbound', 'rusty_gc', 'rusty_webmail', 'rusty_dav', 'rusty_dns', 'rusty_acme'] LOOP
     IF to_regrole(r) IS NOT NULL THEN
       EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM %I', r);
       EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM %I', r);
@@ -193,6 +193,15 @@ BEGIN
     GRANT SELECT (domain_id, spf_include) ON domain_relays TO rusty_dns;
     GRANT SELECT ON domain_dns_extra TO rusty_dns;
     GRANT SELECT (domain_id, kind, host) ON domain_hosts TO rusty_dns;   -- the zone of a hosted domain answers the host names of the domain (docs/design-tenant-hosts.md)
+  END IF;
+
+  -- rusty_acme: the certificate service of the host names (docs/design-tenant-hosts.md, section 5). It listens to the internet (the HTTP-01 challenges), so it holds the least: the host names and where their
+  -- certificates stand, and the writing of its own sealed certificates. It reads NO ciphertext (it has no unsealing key either) and a trigger (migration 0065) keeps it to rows of its own kind.
+  IF to_regrole('rusty_acme') IS NOT NULL THEN
+    GRANT SELECT ON domain_hosts TO rusty_acme;
+    GRANT UPDATE (state, cert_source, cert_not_after, acme_failures, acme_last_attempt, updated_at) ON domain_hosts TO rusty_acme;
+    GRANT SELECT (owner_kind, owner_id, purpose, key_id, sealed_len, created_at, updated_at) ON sealed_secrets TO rusty_acme;
+    GRANT INSERT, UPDATE ON sealed_secrets TO rusty_acme;
   END IF;
 
   -- rusty_outbound: the delivery worker. Claims and finishes jobs, reads the message and the DKIM and relay settings, writes the DNS check state.

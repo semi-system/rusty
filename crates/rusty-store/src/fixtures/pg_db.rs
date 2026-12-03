@@ -23,7 +23,7 @@ pub const TEST_RO_PASSWORD: &str = "rusty-test-ro";
 pub const TEST_ADMIN_PASSWORD: &str = "rusty-test-admin";
 
 /// The roles of the services (deploy/db/roles.sql) and their test passwords.
-pub const SERVICE_ROLES: [(&str, &str); 8] = [
+pub const SERVICE_ROLES: [(&str, &str); 9] = [
     ("rusty_smtp_in", "rusty-test-smtp-in"),
     ("rusty_submission", "rusty-test-submission"),
     ("rusty_imap", "rusty-test-imap"),
@@ -32,6 +32,7 @@ pub const SERVICE_ROLES: [(&str, &str); 8] = [
     ("rusty_webmail", "rusty-test-webmail"),
     ("rusty_dav", "rusty-test-dav"),
     ("rusty_dns", "rusty-test-dns"),
+    ("rusty_acme", "rusty-test-acme"),
 ];
 
 /// `RUSTY_TEST_PG_ROLE=rusty_imap` (with `RUSTY_TEST_PG_ROLES=1`): `url()` logs in as that service role instead of `rusty_app`, so a suite shows what the service really needs.

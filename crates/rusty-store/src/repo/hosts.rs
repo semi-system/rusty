@@ -62,6 +62,6 @@ pub(crate) mod sql {
     pub const BY_HOST: &str = "SELECT host, domain_id, kind, state, created_at, updated_at, cert_source, cert_not_after, acme_failures, acme_last_attempt FROM domain_hosts WHERE host = $1";
     pub const ALL: &str = "SELECT host, domain_id, kind, state, created_at, updated_at, cert_source, cert_not_after, acme_failures, acme_last_attempt FROM domain_hosts ORDER BY host";
     pub const RECORD_ACME: &str = "UPDATE domain_hosts SET acme_failures = $2, acme_last_attempt = $3 WHERE host = $1";
-    pub const SET_CERT: &str = "UPDATE domain_hosts SET cert_source = $2, cert_not_after = $3, state = CASE WHEN $2 = 'none' THEN 'pending' ELSE 'ready' END, updated_at = COALESCE($4, {NOW}) WHERE host = $1";
+    pub const SET_CERT: &str = "UPDATE domain_hosts SET cert_source = $2, cert_not_after = $3, state = CASE WHEN $2 = 'none' THEN 'pending' ELSE 'ready' END, updated_at = COALESCE($4, {NOW}) WHERE host = $1 AND ($2 <> 'acme' OR cert_source <> 'uploaded')";
     pub const SET_STATE: &str = "UPDATE domain_hosts SET state = $2, updated_at = COALESCE($3, {NOW}) WHERE host = $1";
 }
