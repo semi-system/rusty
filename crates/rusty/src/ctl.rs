@@ -362,10 +362,14 @@ pub async fn export_certs(cfg: &StartupConfig, store: &Store, dir: &std::path::P
     crate::certs_export::write_dir(dir, &source.certs().await?)
 }
 
-/// The mail hosts of the domains, one name a line, for the edge's routing.
+/// The mail hosts and the admin hosts of the domains, one name a line, for the edge's routing.
 pub async fn export_host_lists(store: &Store, dir: &std::path::Path) -> rusty_core::Result<()> {
-    let mail: Vec<String> = store.repos().hosts.all().await?.into_iter().filter(|h| h.kind == "mail").map(|h| h.host).collect();
-    crate::certs_export::write_list(dir, "mail-hosts.lst", &mail)
+    let all = store.repos().hosts.all().await?;
+    for kind in ["mail", "admin"] {
+        let names: Vec<String> = all.iter().filter(|h| h.kind == kind).map(|h| h.host.clone()).collect();
+        crate::certs_export::write_list(dir, &format!("{kind}-hosts.lst"), &names)?;
+    }
+    Ok(())
 }
 
 /// `db migrate` and `db status`: the migrator role against Postgres directly; never the daemon's role,

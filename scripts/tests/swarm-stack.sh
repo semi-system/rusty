@@ -413,7 +413,7 @@ grep -q 'map(virt@acme)]" if { path_beg /.well-known/acme-challenge/ } { hdr(hos
 echo "  ok    the certificate service of the host names (ACME_HOSTS=1)"
 # The edge serves those certificates: a directory it makes before it starts, on every TLS port, filled by a job with the unsealing key, as the user of HAProxy.
 [ "$(grep -c 'crt /var/lib/haproxy/hosts' "$ah")" = 4 ] || fail "acmehosts: the host certificates are not loaded on 443, 465, 993 and 995"
-grep -qF 'mkdir -p /var/lib/haproxy/hosts /var/lib/haproxy/lists && touch /var/lib/haproxy/lists/mail-hosts.lst && exec docker-entrypoint.sh haproxy' "$tmp/acmehosts.stack.yaml" || fail "acmehosts: the edge does not make the directory before HAProxy starts"
+grep -qF 'mkdir -p /var/lib/haproxy/hosts /var/lib/haproxy/lists && touch /var/lib/haproxy/lists/mail-hosts.lst /var/lib/haproxy/lists/admin-hosts.lst && exec docker-entrypoint.sh haproxy' "$tmp/acmehosts.stack.yaml" || fail "acmehosts: the edge does not make the directory before HAProxy starts"
 cy="$tmp/acmehosts.certs.yaml"
 run_tool "$tmp/acmehosts.env" certs stack > "$cy" 2>"$tmp/cy.err" || { cat "$tmp/cy.err" >&2; fail "acmehosts: the export job could not be made"; }
 [ -z "$REAL_DOCKER" ] || ! "$REAL_DOCKER" compose version >/dev/null 2>&1 || "$REAL_DOCKER" compose -f "$cy" config -q 2>"$tmp/cy.err" || { cat "$tmp/cy.err" >&2; fail "acmehosts: docker compose does not accept the export job"; }
@@ -433,6 +433,9 @@ WEBMAIL_HOST=webmail.example.org
 DAV=1' "edge webmail dav acme" ""
 awk '/use_backend be_dav if tenant_mail dav_path/{d=NR} /use_backend be_webmail if tenant_mail/{w=NR} END{exit !(d && w && d < w)}' "$tmp/state-acmehostsdav/stack/etc/haproxy.cfg" || fail "acmehostsdav: /dav/ on a tenant mail host does not reach the DAV service"
 ! grep -qE '#TENANT|#DAV' "$tmp/state-acmehostsdav/stack/etc/haproxy.cfg" || fail "acmehostsdav: a marker is left"
+awk '/deny deny_status 403 if tenant_admin !tenant_admin_net/{n=NR} /http-request allow if tenant_admin$/{a=NR} /use_backend be_admin if tenant_admin$/{u=NR} /http-request deny deny_status 421/{d=NR} END{exit !(n && a && u && d && n < a && a < d && u < d)}' "$ah" || fail "acmehosts: the admin hosts of the other domains are not routed behind the allow-list"
+grep -qE 'acl tenant_admin_net src [0-9]' "$ah" || fail "acmehosts: the allow-list of the tenant admin hosts is empty"
+! grep -q 'tenant_admin' "$tmp/state-external/stack/etc/haproxy.cfg" || fail "a stack without ACME_HOSTS=1 routes tenant admin hosts"
 echo "  ok    the edge's host certificates (directory, export job)"
 scenario acmehostsself "$EXT"$'\nACME_HOSTS=1\nTLS_MODE=self' "edge acme" ""
 haproxy_check acmehostsself

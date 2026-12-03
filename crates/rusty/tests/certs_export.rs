@@ -32,7 +32,7 @@ async fn a_sealed_certificate_comes_out_as_a_pem_file_and_the_key_is_required() 
 }
 
 #[tokio::test]
-async fn the_mail_hosts_are_listed_with_the_role_the_export_job_uses() {
+async fn the_hosts_are_listed_with_the_role_the_export_job_uses() {
     let db = PgTestDb::create_with_roles(&pg_admin_url().expect("RUSTY_TEST_PG_URL is not set")).await;
     let operator = Store::open(StoreConfig::postgres(db.role_url("rusty_app"))).await.unwrap();
     let domain = operator.repos().directory.create_domain("a.test").await.unwrap();
