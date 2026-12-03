@@ -25,6 +25,11 @@ pub fn blocks<'a>(xml: &'a str, name: &str) -> Vec<&'a str> {
     out
 }
 
+/// The text as it goes inside an element.
+pub fn escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
 fn decode(s: &str) -> String {
     s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
 }

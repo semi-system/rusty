@@ -35,7 +35,7 @@ BEGIN
     GRANT SELECT, INSERT ON message_searches TO rusty_admin;   -- a platform administrator's search is asked for here and answered where the mailboxes are (docs/design-admin-search.md)
     GRANT SELECT ON backup_runs TO rusty_admin;   -- the Backups page of the admin web (docs/design-backup-status.md); the deployment tool writes with its own login
     GRANT SELECT, INSERT, UPDATE, DELETE ON domains, accounts, aliases, domain_aliases, lists, list_members, plans, capabilities, mailboxes,
-      domain_dkim_keys, dkim_retirements, domain_dns_config, domain_dns_event, domain_dns_state, domain_relays, domain_dns_extra, domain_hosts, admin_grants, jobs TO rusty_admin;
+      domain_dkim_keys, dkim_retirements, domain_dns_config, domain_dns_event, domain_dns_state, domain_relays, domain_dns_extra, domain_hosts, domain_backups, domain_backup_runs, admin_grants, jobs TO rusty_admin;
     GRANT SELECT ON address_owners, _sqlx_migrations, schema_compat TO rusty_admin;
     GRANT SELECT ON service_heartbeats TO rusty_admin;   -- the monitor page
     GRANT SELECT, INSERT, UPDATE ON platform_settings TO rusty_admin;   -- the protocol switches (docs/design-protocols.md)
@@ -131,6 +131,10 @@ BEGIN
     GRANT UPDATE (last_used_at) ON app_passwords TO rusty_imap;
     GRANT SELECT, UPDATE ON mailbox_transfers TO rusty_imap;   -- the exports and imports of the admin web are done where the mailboxes are (docs/design-mailbox-transfers.md)
     GRANT SELECT, UPDATE ON imap_migrations TO rusty_imap;   -- the worker of the move from another IMAP server (docs/design-imap-migration.md)
+    GRANT SELECT ON dav_collections, dav_objects TO rusty_imap;   -- the calendars and address books go into the backup of a domain
+    GRANT SELECT ON domain_backups TO rusty_imap;   -- the backup of a domain to its own S3 is run where the mailboxes are (docs/design-domain-backup.md)
+    GRANT UPDATE (check_status, checked_at, check_requested_at, run_requested_at, enabled, next_run_at, running_since, last_state, last_word, updated_at) ON domain_backups TO rusty_imap;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON domain_backup_runs TO rusty_imap;
     GRANT SELECT, UPDATE ON message_searches TO rusty_imap;   -- the searches of the admin web are run where the mailboxes are (docs/design-admin-search.md)
     GRANT SELECT, INSERT ON mailbox_transfer_chunks TO rusty_imap;
     GRANT SELECT, INSERT, UPDATE, DELETE ON messages TO rusty_imap;

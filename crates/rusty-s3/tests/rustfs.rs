@@ -200,3 +200,48 @@ async fn the_store_check_passes_on_a_working_bucket_leaves_nothing_behind_and_na
     let missing = client(&s, &unique("nobucket"), "tenant/a");
     assert_eq!(probe(&missing, 4).await.unwrap_err(), S3Fail::NoBucket);
 }
+
+#[tokio::test]
+async fn a_stream_is_written_to_one_object_in_parts_and_a_short_one_is_a_plain_put() {
+    let Some(s) = server() else { return };
+    let bucket = unique("stream");
+    let c = client(&s, &bucket, "bk");
+    c.create_bucket().await.expect("make the test bucket");
+    let chunk = |i: usize| -> Vec<u8> { (0..1_000_003usize).map(|j| ((i * 31 + j) % 251) as u8).collect() };
+
+    // About 12 MB written in pieces of an odd size: three parts, the last one short, and the object is whole and the SHA-256 is of what was written.
+    let mut whole = Vec::new();
+    let mut up = rusty_s3::StreamUpload::with_part_size(&c, "20261203T030000Z/mail/a.mbox", 5 * 1024 * 1024);
+    for i in 0..12 {
+        let piece = chunk(i);
+        up.write(&piece).await.unwrap();
+        whole.extend_from_slice(&piece);
+    }
+    let (size, sha) = up.finish().await.unwrap();
+    assert_eq!(size, whole.len() as u64);
+    let expected: String = <sha2::Sha256 as sha2::Digest>::digest(&whole).iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(sha, expected);
+    let got = c.get("20261203T030000Z/mail/a.mbox", None, whole.len() + 1).await.unwrap();
+    assert_eq!(&got[..], &whole[..], "the parts were put together in order");
+
+    // A stream that never fills a part, even an empty one, is a plain put.
+    let mut small = rusty_s3::StreamUpload::new(&c, "20261203T030000Z/mail/b.mbox");
+    small.write(b"From a@b\n\nhello\n").await.unwrap();
+    assert_eq!(small.finish().await.unwrap().0, 16);
+    assert_eq!(&c.get("20261203T030000Z/mail/b.mbox", None, 100).await.unwrap()[..], b"From a@b\n\nhello\n");
+    let empty = rusty_s3::StreamUpload::new(&c, "20261203T030000Z/mail/c.mbox");
+    assert_eq!(empty.finish().await.unwrap().0, 0);
+    assert_eq!(c.head("20261203T030000Z/mail/c.mbox").await.unwrap().unwrap().size, 0);
+
+    // A stream given up leaves no object.
+    let mut gone = rusty_s3::StreamUpload::with_part_size(&c, "20261203T030000Z/mail/d.mbox", 5 * 1024 * 1024);
+    gone.write(&vec![1u8; 6 * 1024 * 1024]).await.unwrap();
+    gone.abort().await;
+    assert!(c.head("20261203T030000Z/mail/d.mbox").await.unwrap().is_none());
+
+    // A server that cannot be reached is a category, and nothing is left half done on this side.
+    let bad = S3Client::new(S3Config { bucket: unique("nobucket"), ..config(&s, "x", "bk") }, s.creds.clone(), Arc::new(DirectConnector { timeout: Duration::from_secs(3) }), None).unwrap();
+    let mut up = rusty_s3::StreamUpload::with_part_size(&bad, "k", 5 * 1024 * 1024);
+    let err = up.write(&vec![1u8; 6 * 1024 * 1024]).await.unwrap_err();
+    assert_eq!(err, S3Fail::NoBucket);
+}

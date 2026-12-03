@@ -19,6 +19,7 @@
     { page: 'dns', label: 'domain.dns' },
     { page: 'relay', label: 'domain.relay' },
     { page: 'storage', label: 'domain.storage' },
+    { page: 'backup', label: 'domain.backup' },
   ];
 </script>
 

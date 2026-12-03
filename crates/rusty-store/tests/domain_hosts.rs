@@ -70,3 +70,57 @@ async fn the_admin_may_write_the_hosts_and_a_service_may_not() {
         assert!(s.repos().hosts.set(d, "admin", "admin.grant.test", None).await.is_err(), "{role} cannot write the hosts");
     }
 }
+
+fn host_id(host: &str) -> i64 {
+    use sha2::Digest;
+    let d = sha2::Sha256::digest(host.as_bytes());
+    let mut b = [0u8; 8];
+    b.copy_from_slice(&d[..8]);
+    i64::from_be_bytes(b) & i64::MAX
+}
+
+#[tokio::test]
+async fn the_certificate_uploaded_for_a_host_name_goes_when_the_name_goes_or_changes() {
+    let Some(url) = pg_admin_url() else { return };
+    let db = PgTestDb::create_with_roles(&url).await;
+    let store = Store::open(StoreConfig::postgres(db.role_url("rusty_app"))).await.unwrap();
+    let hosts = store.repos().hosts.clone();
+    let sealed = store.repos().sealed.clone();
+    let dir = store.repos().directory.clone();
+    let one = dir.create_domain("one.test").await.unwrap();
+    let two = dir.create_domain("two.test").await.unwrap();
+    let put = |h: &'static str| {
+        let sealed = sealed.clone();
+        async move { sealed.put("hostcert", host_id(h), "tls-cert-and-key", "0123456789abcdef", &[7u8; 40], None).await.unwrap() }
+    };
+    let has = |h: &'static str| {
+        let sealed = sealed.clone();
+        async move { sealed.get("hostcert", host_id(h), "tls-cert-and-key").await.unwrap().is_some() }
+    };
+    assert_eq!(host_id("mail.one.test"), 6_722_385_604_437_108_277, "the id is what the database computes from the name too");
+
+    hosts.set(one, "mail", "mail.one.test", None).await.unwrap();
+    hosts.set(two, "mail", "mail.two.test", None).await.unwrap();
+    put("mail.one.test").await;
+    put("mail.two.test").await;
+    // The host records where its certificate came from and when it ends, and is ready; the same name set again keeps that, another name starts again.
+    assert!(hosts.set_certificate("mail.one.test", "uploaded", Some(2_208_988_800), None).await.unwrap());
+    assert!(!hosts.set_certificate("nobody.test", "uploaded", None, None).await.unwrap());
+    assert!(hosts.set_certificate("mail.one.test", "sideways", None, None).await.is_err(), "the table knows the sources");
+    let h = hosts.set(one, "mail", "mail.one.test", None).await.unwrap();
+    assert_eq!((h.cert_source.as_str(), h.cert_not_after, h.state.as_str()), ("uploaded", Some(2_208_988_800), "ready"));
+    // The same name set again changes nothing; another name for the host takes its certificate away.
+    assert!(has("mail.one.test").await);
+    let renamed = hosts.set(one, "mail", "webmail.one.test", None).await.unwrap();
+    assert_eq!((renamed.cert_source.as_str(), renamed.cert_not_after, renamed.state.as_str()), ("none", None, "pending"));
+    assert!(!has("mail.one.test").await, "the name is not this domain's any more: its certificate goes");
+    assert!(has("mail.two.test").await, "another host keeps its own");
+    // Removing the host, and deleting the domain, do the same.
+    put("webmail.one.test").await;
+    hosts.remove(one, "mail").await.unwrap();
+    assert!(!has("webmail.one.test").await, "the host was removed: so was its certificate");
+    assert_eq!(sealed.get("hostcert", host_id("mail.two.test"), "tls-cert-and-key").await.unwrap().unwrap().sealed.len(), 40);
+    assert_eq!(sealed.list_kind("hostcert", "tls-cert-and-key").await.unwrap().len(), 1);
+    dir.delete_domain(two).await.unwrap();
+    assert!(!has("mail.two.test").await, "the domain went: so did the certificate");
+}

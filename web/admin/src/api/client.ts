@@ -1,7 +1,7 @@
 // The API client: the contract's endpoints as typed calls. It knows the three rules of a state-changing request (design section 5): the JSON content type,
 // the CSRF token of the session (the browser adds `Origin` itself) and that a failure is a fixed code, never text to show.
 
-import type { Account, Transfer, TransferList, MailRules, Backups, Migration, MigrationList, Search, SearchQueued, CertificateList, Stats, PlatformSettings, Audit, AccountCreated, AdminEntry, Alias, Dkim, DkimList, DnsRecords, DnsHosting, Domain, DomainHosts, Me, DomainSettings, ImportResult, MailList, Member, Members, Monitor, Plan, PlanList, QueueList, Routing, Trace, Protocols, Queue, Relay, SetupState, Storage } from './types';
+import type { Account, Transfer, TransferList, MailRules, Backups, Migration, MigrationList, Search, SearchQueued, CertificateList, Stats, PlatformSettings, Audit, AccountCreated, AdminEntry, Alias, Dkim, DkimList, DnsRecords, DnsHosting, Domain, DomainBackup, DomainHosts, Me, DomainSettings, ImportResult, MailList, Member, Members, Monitor, Plan, PlanList, QueueList, Routing, Trace, Protocols, Queue, Relay, SetupState, Storage } from './types';
 import type { MessageKey } from '../i18n';
 
 /** A page of a list, the cursor of the next one and how many rows match in all. */
@@ -72,15 +72,27 @@ export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly retryAfter: number | null;
+  /** The fixed reason a refusal may carry (an uploaded certificate that does not pass), else `null`. */
+  readonly reason: string | null;
 
-  constructor(status: number, code: string, retryAfter: number | null = null) {
+  constructor(status: number, code: string, retryAfter: number | null = null, reason: string | null = null) {
     super(code);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.retryAfter = retryAfter;
+    this.reason = reason;
   }
 }
+
+/** The reasons the server gives for a certificate it refuses, and the catalogue key of each. */
+const CERT_REASONS: Record<string, MessageKey> = {
+  'the certificate does not cover the host name': 'error.cert.name',
+  'the private key does not match the certificate': 'error.cert.key',
+  'the certificate has expired': 'error.cert.expired',
+  'the certificate is not valid yet': 'error.cert.notyet',
+  'the certificate is not a PEM chain': 'error.cert.pem',
+};
 
 const KNOWN = new Set(['unauthorized', 'invalid', 'forbidden', 'not_found', 'exists', 'not_closed', 'not_empty', 'wrong_state', 'limit_reached', 'unsupported', 'throttled', 'busy', 'unavailable']);
 
@@ -89,6 +101,9 @@ export function errorMessage(e: unknown): { key: MessageKey; params: Record<stri
   if (e instanceof ApiError) {
     if (e.code === 'throttled') {
       return e.retryAfter !== null ? { key: 'error.throttled', params: { seconds: e.retryAfter } } : { key: 'error.throttledNow', params: {} };
+    }
+    if (e.code === 'invalid' && e.reason !== null && e.reason in CERT_REASONS) {
+      return { key: CERT_REASONS[e.reason] as MessageKey, params: {} };
     }
     if (KNOWN.has(e.code)) {
       return { key: `error.${e.code}` as MessageKey, params: {} };
@@ -145,7 +160,8 @@ export class Client {
       const code = typeof data === 'object' && data !== null && 'error' in data && typeof (data as { error: unknown }).error === 'string' ? (data as { error: string }).error : 'unknown';
       const ra = res.headers.get('retry-after');
       const retry = ra !== null && /^\d+$/.test(ra) ? Number(ra) : null;
-      throw new ApiError(res.status, code, retry);
+      const reason = typeof data === 'object' && data !== null && 'reason' in data && typeof (data as { reason: unknown }).reason === 'string' ? (data as { reason: string }).reason : null;
+      throw new ApiError(res.status, code, retry, reason);
     }
     return data as T;
   }
@@ -212,9 +228,39 @@ export class Client {
     return this.call('GET', `/api/v1/domains/${seg(domain)}/hosts`);
   }
 
+  /** A certificate and key a person uploads for a host of the domain (`mail` or `admin`): refused with a reason when it does not cover the name, has expired or does not match the key. */
+  putHostCertificate(domain: string, kind: 'mail' | 'admin', input: { certificate: string; private_key: string }): Promise<DomainHosts> {
+    return this.call('PUT', `/api/v1/domains/${seg(domain)}/hosts/${kind}/certificate`, input);
+  }
+
+  deleteHostCertificate(domain: string, kind: 'mail' | 'admin'): Promise<DomainHosts> {
+    return this.call('DELETE', `/api/v1/domains/${seg(domain)}/hosts/${kind}/certificate`);
+  }
+
   /** A field that is absent is left as it is; an empty one removes that host. */
   setDomainHosts(domain: string, hosts: { mail_host?: string; admin_host?: string }): Promise<DomainHosts> {
     return this.call('PUT', `/api/v1/domains/${seg(domain)}/hosts`, hosts);
+  }
+
+  domainBackup(domain: string): Promise<DomainBackup> {
+    return this.call('GET', `/api/v1/domains/${seg(domain)}/backup`);
+  }
+
+  /** The keys are sent only when they are entered (both or neither); an empty pair leaves the stored ones. */
+  putDomainBackup(domain: string, input: { endpoint: string; region: string; bucket: string; prefix: string; path_style: boolean; interval_hours: number; start_hour: number; keep: number; access_key?: string; secret_key?: string }): Promise<DomainBackup> {
+    return this.call('PUT', `/api/v1/domains/${seg(domain)}/backup`, input);
+  }
+
+  async checkDomainBackup(domain: string): Promise<void> {
+    await this.call('POST', `/api/v1/domains/${seg(domain)}/backup/check`);
+  }
+
+  async runDomainBackup(domain: string): Promise<void> {
+    await this.call('POST', `/api/v1/domains/${seg(domain)}/backup/run`);
+  }
+
+  switchDomainBackup(domain: string, enabled: boolean): Promise<DomainBackup> {
+    return this.call('POST', `/api/v1/domains/${seg(domain)}/backup/switch`, { enabled });
   }
 
   setDomainEnabled(name: string, enabled: boolean): Promise<Domain> {
