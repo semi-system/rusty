@@ -97,7 +97,7 @@ run_wizard() {
   mailhost="$(ask_valid "The one host name for everything people use: mail clients, the webmail, calendars and contacts, and the auto-setup (for example mail.example.org)" "" "$re_host" "A host name such as mail.example.org.")"
   adminhost="$(ask_valid "Host name of the admin web, for example admin.example.org" "" "$re_host" "A host name such as admin.example.org.")"
   contact="$(ask_valid "E-mail address for the certificate authority (Let's Encrypt writes to it)" "" '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$' "An e-mail address.")"
-  allow="$(ask_valid "Networks that may open the admin web (an address or a block, separated by spaces; for example 203.0.113.5/32)" "" '^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?( [0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?)*$' "IPv4 addresses or blocks.")"
+  allow="$(ask_valid "Networks that may open the admin web (an address or a block, separated by spaces; empty: everyone)" "" '^$|^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?( [0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?)*$' "IPv4 addresses or blocks.")"
   case " $allow " in *" 0.0.0.0/0 "*) echo "rusty-swarm: 0.0.0.0/0 would open the admin web to everyone" >&2; wiz_abort ;; esac
   tlsmode="$(ui_menu "Certificates for the mail and admin host names" acme "Let's Encrypt (the two names must point at this server and port 80 be open)" self "Self-signed (a test installation: clients will warn)")"
 

@@ -130,7 +130,7 @@ frontend admin_https
 #TENANT     use_backend be_admin if tenant_mail setup_path setup_method
 #TENANT #DAV     use_backend be_dav if tenant_mail dav_path
 #TENANT     use_backend be_webmail if tenant_mail
-#TENANTADMIN     # The admin hosts of the other domains: the admin web, from the same networks as the platform's own (it has no second factor yet).
+#TENANTADMIN     # The admin hosts of the other domains: the admin web, from the same networks as the platform's own (ADMIN_ALLOW; everyone when it is empty).
 #TENANTADMIN     acl tenant_admin hdr(host),lower,field(1,:) -m str -f /var/lib/haproxy/lists/admin-hosts.lst
 #TENANTADMIN     acl tenant_admin_net src @ADMIN_ALLOW@
 #TENANTADMIN     http-request deny deny_status 403 if tenant_admin !tenant_admin_net

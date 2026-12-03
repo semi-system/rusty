@@ -440,6 +440,13 @@ echo "  ok    the edge's host certificates (directory, export job)"
 scenario acmehostsself "$EXT"$'\nACME_HOSTS=1\nTLS_MODE=self' "edge acme" ""
 haproxy_check acmehostsself
 
+# ADMIN_ALLOW is optional: empty, the admin web (and the admin hosts of the other domains) is open to everyone.
+scenario openadmin "$EXT"$'
+ADMIN_ALLOW=
+TLS_MODE=self' "edge admin" ""
+grep -qF 'acl admin_net  src 0.0.0.0/0 ::/0' "$tmp/state-openadmin/stack/etc/haproxy.cfg" || fail "openadmin: the admin web is not open without an allow-list"
+haproxy_check openadmin
+
 # With VALKEY=1 the sign-in counters of the DAV service are shared: its own key-value user and password, the kv network, a [valkey] block, and replicas like the other services.
 scenario davkv "$EXT"$'\nDAV=1\nVALKEY=1\nREPLICAS_DEFAULT=2' "edge smtp-in admin dav valkey" "db s3"
 kvs="$(awk '/^  dav:$/{f=1;next} /^  [a-z]/{f=0} f' "$tmp/davkv.stack.yaml")"

@@ -36,7 +36,7 @@ A file of shell variables, yours (not in the repository); `swarm.env.example` is
 | Variable | Meaning |
 |---|---|
 | `NODES=("name\|transport\|role\|labels\|public_address" ...)` | transport: `local` (this machine), `ssh:USER@HOST` (a key; root or `sudo` without a password) or `docker:NAME` (the test cluster). One `manager`; labels `outbound=true` (the node whose address mail leaves from), `av=true`, `db=true`, `s3=true` |
-| `MAIL_HOST`, `ADMIN_HOST`, `CONTACT`, `ADMIN_ALLOW` | the two host names, the ACME contact, the networks that may open the admin web (never `0.0.0.0/0`) |
+| `MAIL_HOST`, `ADMIN_HOST`, `CONTACT`, `ADMIN_ALLOW` | the two host names, the ACME contact, the networks that may open the admin web (empty, the default: everyone; the admin web has no second factor, so use strong passwords) |
 | `DB_HOST DB_PORT DB_NAME DB_ADMIN_USER DB_ADMIN_PASSWORD_FILE` | your PostgreSQL. **Empty `DB_HOST`: the stack runs a default PostgreSQL 18** (one instance on the node labelled `db=true`, TLS with its own CA, data in a local volume) |
 | `DB_TLS=1\|0` | 1: TLS verified (the system's CAs; `DB_CA` for a private one). 0: plain, with a warning (the services run with `insecure_allow_unverified_tls`); a trusted private network only |
 | `S3_ENDPOINT S3_REGION S3_BUCKET S3_ACCESS_KEY S3_SECRET_KEY_FILE` | your S3. **Empty `S3_ENDPOINT`: the stack runs a default RustFS** (one instance on the node labelled `s3=true`; its bucket is made by a job) |
