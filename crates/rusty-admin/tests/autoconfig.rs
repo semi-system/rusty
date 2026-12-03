@@ -1,5 +1,5 @@
-//! Mail client auto-setup: the Mozilla autoconfig answer needs no session, names the platform's servers whatever the domain, echoes only a well-formed domain and says nothing about
-//! which domains or accounts exist.
+//! Mail client auto-setup: the Mozilla autoconfig answer needs no session, names the domain's own mail host when it has one, else the platform's, echoes only a well-formed domain and says nothing about
+//! which accounts exist (a mail host of a domain is public in its DNS anyway).
 mod common;
 
 use common::*;
@@ -25,4 +25,19 @@ async fn the_answer_is_public_names_the_mail_servers_and_is_the_same_for_every_d
     assert!(!hostile.body.contains("script") && hostile.body.contains("<domain>mail.example.org</domain>"), "{}", hostile.body);
     // Only GET.
     assert!(matches!(send(r.addr, "POST", "/mail/config-v1.1.xml", &[], "").await.status, 404 | 405));
+}
+
+#[tokio::test]
+async fn the_answer_names_the_mail_host_of_the_domain_asked_about() {
+    let r = common::rig().await;
+    let d = r.dir.create_domain("one.test").await.unwrap();
+    r.outbound.repos().hosts.set(d, "mail", "mail.one.test", None).await.unwrap();
+    r.dir.create_domain("two.test").await.unwrap();
+    let ask = |who: &'static str| async move { common::send(r.addr, "GET", &format!("/mail/config-v1.1.xml?emailaddress={who}"), &[], "").await };
+    let own = ask("alice@one.test").await;
+    assert_eq!(own.status, 200, "{}", own.body);
+    assert!(own.body.contains("<hostname>mail.one.test</hostname>") && !own.body.contains("mail.example.org"), "{}", own.body);
+    for other in ["bob@two.test", "carol@nowhere.test"] {
+        assert!(ask(other).await.body.contains("<hostname>mail.example.org</hostname>"), "{other}: the platform's mail host");
+    }
 }

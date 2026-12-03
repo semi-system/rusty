@@ -191,10 +191,28 @@ pub(crate) fn mobileconfig(host: &str, address: &str, pop3: bool, dav: bool) -> 
     )
 }
 
+/// The mail host a client of `domain` is told: the domain's own (docs/design-tenant-hosts.md, section 6), else the platform's, when it is a DNS name. A store that cannot answer gives the platform's.
+pub(crate) async fn host_for(app: &AdminApp, domain: Option<&str>) -> Option<String> {
+    let services = app.services.as_ref()?;
+    if let Some(domain) = domain {
+        if let Ok(Some(d)) = app.directory.find_domain(domain).await {
+            let own = services.hosts.of_domain(d.id).await.ok().and_then(|rows| rows.into_iter().find(|r| r.kind == "mail"));
+            if let Some(own) = own.filter(|r| domain_ok(&r.host)) {
+                return Some(own.host);
+            }
+        }
+    }
+    mail_host(app)
+}
+
 /// The configured mail host name, when there is one and it is a DNS name.
 fn mail_host(app: &AdminApp) -> Option<String> {
     let host = app.services.as_ref()?.mail.as_ref()?.host.to_ascii_lowercase();
     domain_ok(&host).then_some(host)
+}
+
+fn domain_part(address: &str) -> Option<&str> {
+    address.rsplit_once('@').map(|(_, d)| d)
 }
 
 /// Whether POP3 is switched on (the operator sets it in the admin web).
@@ -221,11 +239,11 @@ fn address_of_query(query: Option<&str>) -> Option<String> {
 }
 
 async fn outlook(app: &AdminApp, req: Request) -> Response {
-    let Some(host) = mail_host(app) else { return Response::error(404, "not_found") };
     // The address is in the body of Outlook's POST (`<EMailAddress>`), or in the query of a browser test.
     let body = String::from_utf8_lossy(&req.body);
     let address = between(&body, "EMailAddress").and_then(address_ok).or_else(|| address_of_query(req.query.as_deref()));
     let Some(address) = address else { return Response::error(400, "invalid") };
+    let Some(host) = host_for(app, domain_part(&address)).await else { return Response::error(404, "not_found") };
     Response::new(200)
         .with_header("content-type", "text/xml; charset=utf-8")
         .with_header("cache-control", "no-store")
@@ -236,7 +254,8 @@ async fn outlook(app: &AdminApp, req: Request) -> Response {
 /// Microsoft Autodiscover v2 (`GET /autodiscover/autodiscover.json?Email=...&Protocol=AutodiscoverV1`): a newer Outlook asks for the way to the settings first, and this server's way is the XML
 /// form on the mail host. Only that protocol is served: another one (ActiveSync, EWS) is an `InvalidProtocol` error, in the shape Outlook understands.
 async fn outlook_v2(app: &AdminApp, req: Request) -> Response {
-    let Some(host) = mail_host(app) else { return Response::error(404, "not_found") };
+    let asked = req.query.as_deref().and_then(|q| q.split('&').find_map(|p| p.strip_prefix("Email=").or_else(|| p.strip_prefix("email=")))).and_then(|v| address_ok(&v.replace("%40", "@")));
+    let Some(host) = host_for(app, asked.as_deref().and_then(domain_part)).await else { return Response::error(404, "not_found") };
     let q = req.query.as_deref().unwrap_or_default();
     let protocol = q.split('&').find_map(|p| p.strip_prefix("Protocol=").or_else(|| p.strip_prefix("protocol=")));
     let json = |status: u16, body: String| {
@@ -249,8 +268,8 @@ async fn outlook_v2(app: &AdminApp, req: Request) -> Response {
 }
 
 async fn apple(app: &AdminApp, req: Request) -> Response {
-    let Some(host) = mail_host(app) else { return Response::error(404, "not_found") };
     let Some(address) = address_of_query(req.query.as_deref()) else { return Response::error(400, "invalid") };
+    let Some(host) = host_for(app, domain_part(&address)).await else { return Response::error(404, "not_found") };
     Response::new(200)
         .with_header("content-type", "application/x-apple-aspen-config; charset=utf-8")
         .with_header("content-disposition", "attachment; filename=\"mail.mobileconfig\"")
