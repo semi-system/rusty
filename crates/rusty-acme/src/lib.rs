@@ -8,6 +8,7 @@
 mod adapter;
 pub mod hosts_db;
 pub mod responder;
+pub mod runner;
 pub mod service;
 
 pub use adapter::{Account, Challenges, Issued};
@@ -18,6 +19,8 @@ use std::net::IpAddr;
 pub const RENEW_BEFORE_SECS: i64 = 30 * 86_400;
 /// How often a host whose DNS does not point here yet is looked at again (5 minutes).
 pub const DNS_RECHECK_SECS: i64 = 300;
+/// After a good order the next one waits at least this long, however short-lived the certificate is: one that lives less than [`RENEW_BEFORE_SECS`] would otherwise be ordered again at every pass.
+pub const RENEW_MIN_GAP_SECS: i64 = 12 * 3600;
 /// The shortest wait after the first failed order (10 minutes) and the longest (a day).
 pub const BACKOFF_MIN_SECS: i64 = 600;
 pub const BACKOFF_MAX_SECS: i64 = 86_400;
@@ -92,7 +95,7 @@ pub fn is_due(w: &Work, now: i64) -> bool {
     let waited = |secs: i64| w.last_attempt.is_none_or(|t| now >= t.saturating_add(secs));
     match w.state {
         // A host with a certificate is looked at again only when it is time to renew (and after the wait that failures earned).
-        State::Ready => w.not_after.is_none_or(|end| end.saturating_sub(now) <= RENEW_BEFORE_SECS) && waited(backoff_secs(w.failures)),
+        State::Ready => w.not_after.is_none_or(|end| end.saturating_sub(now) <= RENEW_BEFORE_SECS) && waited(if w.failures == 0 { RENEW_MIN_GAP_SECS } else { backoff_secs(w.failures) }),
         // Without one: the DNS is looked at every few minutes; once it is right, an order waits only as long as failures earned.
         State::Pending => waited(DNS_RECHECK_SECS),
         State::DnsOk => waited(backoff_secs(w.failures)),
@@ -177,7 +180,10 @@ mod tests {
         assert!(is_due(&work(State::DnsOk, None, 2, Some(now - 1200)), now));
         // Ready is left alone until 30 days before its end, then renewed, and a failed renewal waits.
         assert!(!is_due(&work(State::Ready, Some(now + RENEW_BEFORE_SECS + 1), 0, Some(now - 10_000_000)), now));
-        assert!(is_due(&work(State::Ready, Some(now + RENEW_BEFORE_SECS), 0, Some(now - 10)), now));
+        assert!(is_due(&work(State::Ready, Some(now + RENEW_BEFORE_SECS), 0, Some(now - RENEW_MIN_GAP_SECS)), now));
+        // A certificate shorter than the renewal window is not ordered again at every pass.
+        assert!(!is_due(&work(State::Ready, Some(now + 6 * 86_400), 0, Some(now - 60)), now));
+        assert!(is_due(&work(State::Ready, Some(now + 6 * 86_400), 0, Some(now - RENEW_MIN_GAP_SECS)), now));
         assert!(!is_due(&work(State::Ready, Some(now + 86_400), 1, Some(now - 599)), now));
         assert!(is_due(&work(State::Ready, Some(now + 86_400), 1, Some(now - 600)), now));
         assert!(is_due(&work(State::Ready, Some(now - 5), 3, Some(now - 2400)), now), "an expired certificate is renewed as soon as the wait is over");

@@ -2268,11 +2268,13 @@ dependencies = [
  "async-trait",
  "instant-acme",
  "rusty-core",
+ "rusty-http",
  "rusty-seal",
  "rusty-store",
  "rusty-svc",
  "serde_json",
  "tokio",
+ "tokio-util",
  "tracing",
 ]
 
