@@ -151,6 +151,8 @@ async fn build(
     let hostname = hostname.as_str();
     let blobs = platform_blobs(cfg).await?;
     let cfg = Arc::new(cfg.clone());
+    // The certificates of the host names (docs/design-tenant-hosts.md, step 2c): in front of the service's own, read from the object store and renewed every minute. Nothing changes until a host has one.
+    let (tls, cert_refresh) = host_certs(&cfg, rusty_store::SealedReader::with_repo(store.repos().sealed.clone()), tls)?;
     let (opener, s3_opener, backend_opener) = tenant_store_opener(&cfg, store)?;
     let mut ctx = Context::new_with_opener(store.repos(), blobs, cfg.clone(), tls.clone(), opener).await?;
     // The key that opens the sealed secrets this service reads (the password of the other server of a migration), where `[unsealing]` is set.
@@ -179,6 +181,9 @@ async fn build(
     // Bind everything before serving anything: a clash fails the whole start.
     let mut addrs = Vec::new();
     let mut services: Vec<Box<dyn Service>> = Vec::new();
+    if let Some(refresh) = cert_refresh {
+        services.push(Box::new(refresh));
+    }
     // One memory budget for every SMTP listener of the process.
     let budget = MemoryBudget::new_mib(cfg.limits.inflight_message_mib);
     // The outbound side: the DNS stack (MX lookups and inbound SPF/DKIM/DMARC), the worker and the wake-up
@@ -308,6 +313,12 @@ async fn build(
         services.push(Box::new(rusty_svc::SearchService::new()));
         // And the moves of a mailbox from another IMAP server (they need `[unsealing]`: the password of the other server is a sealed secret).
         services.push(Box::new(rusty_svc::MigrationService::new()));
+        // The test of the connection of a domain's backup S3 (docs/design-domain-backup.md): it needs the unsealing key, so only where the S3 opener exists.
+        if let Some(s3) = s3_opener.clone() {
+            let s3_opener_for_backup = s3.clone();
+            services.push(Box::new(rusty_s3::DomainBackupCheckWorker::new(store.repos().domain_backups.clone(), Arc::new(rusty_s3::S3BackupProber::new(s3)))));
+            services.push(Box::new(rusty_s3::DomainBackupService::new(store.repos().domain_backups.clone(), s3_opener_for_backup)));
+        }
     }
     let outbound_dns = if runs(Role::Outbound) { dns } else { None };
     if let Some(dns) = outbound_dns {
@@ -380,6 +391,22 @@ async fn build(
 
 /// The opener of the blob stores of tenants: directories next to the platform's, and, when `[unsealing]` names this service's private key (the credentials of an S3 store are sealed
 /// to it), S3 buckets. Without the key a tenant's S3 store cannot be opened, so it is not offered.
+/// The certificates of the host names in front of the provider's own: they come sealed from the object store of `[blob_s3]` (opened with `[unsealing]`), so a process without either runs exactly as it did.
+fn host_certs(cfg: &StartupConfig, sealed: rusty_store::SealedReader, tls: TlsProvider) -> Result<(TlsProvider, Option<rusty_svc::CertRefreshService>)> {
+    let secrets = FileSecretSource::new();
+    let Some(unsealer) = unsealer_of(cfg, &secrets)?.map(Arc::new) else { return Ok((tls, None)) };
+    // The certificates people uploaded (in the database) come first: they take the place of one ordered for the same host. Those ordered by the platform are in the object store.
+    let mut sources: Vec<Arc<dyn rusty_svc::CertSource>> = vec![Arc::new(rusty_s3::DbCertSource::new(sealed, unsealer.clone()))];
+    if let Some(blob_s3) = cfg.blob_s3.as_ref() {
+        let client = Arc::new(rusty_s3::platform_client(blob_s3, &secrets)?);
+        sources.push(Arc::new(rusty_s3::S3CertSource::new(client, unsealer)));
+    }
+    let source = Arc::new(rusty_s3::CombinedCertSource(sources));
+    let hosts = Arc::new(rusty_svc::SniCertResolver::new());
+    let tls = tls.with_host_certs(hosts.clone())?;
+    Ok((tls, Some(rusty_svc::CertRefreshService::new(hosts, source, cfg.hostname.clone()))))
+}
+
 /// The platform blob store: the bucket of `[blob_s3]` when it is set, else the directory `blob_dir`.
 pub(crate) async fn platform_blobs(cfg: &StartupConfig) -> Result<Arc<dyn BlobStore>> {
     match &cfg.blob_s3 {
@@ -498,4 +525,41 @@ pub fn with_bind(mut cfg: StartupConfig, ip: std::net::IpAddr) -> StartupConfig 
     cfg.imap.listen_995 = on(cfg.imap.listen_995);
     cfg.imap.listen_4190 = on(cfg.imap.listen_4190);
     cfg
+}
+
+#[cfg(test)]
+mod host_cert_tests {
+    use super::*;
+    /// A repository that is never asked: a process without the unsealing key reads no certificate.
+    struct Unused;
+
+    #[async_trait::async_trait]
+    impl rusty_store::repo::SealedRepo for Unused {
+        async fn put(&self, _: &str, _: i64, _: &str, _: &str, _: &[u8], _: Option<i64>) -> Result<rusty_store::repo::SealedMeta> {
+            unreachable!()
+        }
+        async fn get(&self, _: &str, _: i64, _: &str) -> Result<Option<rusty_store::repo::SealedRow>> {
+            unreachable!()
+        }
+        async fn meta(&self, _: &str, _: i64) -> Result<Vec<rusty_store::repo::SealedMeta>> {
+            unreachable!()
+        }
+        async fn list_kind(&self, _: &str, _: &str) -> Result<Vec<rusty_store::repo::SealedRow>> {
+            unreachable!()
+        }
+        async fn delete(&self, _: &str, _: i64, _: &str) -> Result<bool> {
+            unreachable!()
+        }
+    }
+
+
+    #[test]
+    fn a_process_without_the_unsealing_key_runs_as_it_did() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = StartupConfig::dev(tmp.path());
+        assert!(cfg.unsealing.is_none());
+        let (tls, refresh) = host_certs(&cfg, rusty_store::SealedReader::with_repo(Arc::new(Unused)), TlsProvider::unavailable().unwrap()).unwrap();
+        assert!(refresh.is_none(), "no certificates are read without the unsealing key");
+        assert!(!tls.is_available(), "the provider is the one that was given");
+    }
 }

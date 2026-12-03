@@ -122,6 +122,16 @@ export interface ImportResult {
 }
 
 /** An event the person adds: UTC seconds (a whole-day event: UTC midnights of its first day and the day after its last). */
+/** A change to one event: only the fields given change (a time is `start` and `end` together, in UTC seconds; an empty `location` removes the place). */
+export interface EditEvent {
+  uid: string;
+  summary?: string;
+  location?: string;
+  start?: number;
+  end?: number;
+  all_day?: boolean;
+}
+
 export interface NewEvent {
   summary: string;
   location: string;
@@ -141,6 +151,8 @@ export interface AgendaItem {
   utc: boolean;
   tzid: string | null;
   unexpanded: boolean;
+  /** Part of a series: shown, and changed or removed in the program that made it. */
+  recurring: boolean;
   calendar: string;
 }
 
@@ -187,6 +199,10 @@ export interface Api {
   importContacts(vcf: string): Promise<ImportResult>;
   /** Adds one event to the default calendar. */
   createEvent(e: NewEvent): Promise<void>;
+  /** Changes one event of the person; the rest of it stays as the program that made it wrote it. */
+  changeEvent(e: EditEvent): Promise<void>;
+  /** Removes one event (a series whole) by the person's own delete. */
+  removeEvent(uid: string): Promise<void>;
 }
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -194,7 +210,7 @@ type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 /** The API over `fetch`. A state-changing call carries the token of the session and says it is JSON; any failure is an `ApiError` with the fixed code of the server. */
 export function createApi(doFetch: Fetch = (i, init) => fetch(i, init)): Api {
   let csrf = '';
-  async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  async function call<T>(method: string, path: string, body?: unknown, retry = true): Promise<T> {
     const headers: Record<string, string> = {};
     const init: RequestInit = { method, headers, credentials: 'same-origin' };
     if (method !== 'GET') {
@@ -218,7 +234,17 @@ export function createApi(doFetch: Fetch = (i, init) => fetch(i, init)): Api {
     }
     if (!res.ok) {
       const code = typeof data === 'object' && data !== null && 'error' in data ? String((data as { error: unknown }).error) : 'unknown';
-      throw new ApiError(res.status, code, typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : {});
+      const refused = new ApiError(res.status, code, typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : {});
+      // A write refused as `forbidden` was not carried out. When the page's token is not the session's (the person signed in again in another tab, which made a new session), ask for the current token once and send the write again.
+      if (retry && res.status === 403 && code === 'forbidden' && method !== 'GET' && path !== '/api/v1/session') {
+        try {
+          remember(await call<Me>('GET', '/api/v1/me', undefined, false));
+        } catch {
+          throw refused;
+        }
+        return call<T>(method, path, body, false);
+      }
+      throw refused;
     }
     return data as T;
   }
@@ -277,6 +303,12 @@ export function createApi(doFetch: Fetch = (i, init) => fetch(i, init)): Api {
     importContacts: (vcf) => call<ImportResult>('POST', '/api/v1/contacts/import', { vcf }),
     createEvent: async (e) => {
       await call('POST', '/api/v1/events', e);
+    },
+    changeEvent: async (e) => {
+      await call('PUT', '/api/v1/events', e);
+    },
+    removeEvent: async (uid) => {
+      await call('DELETE', `/api/v1/events?uid=${encodeURIComponent(uid)}`);
     },
     saveSettings: (signature) => call('PUT', '/api/v1/settings', { signature }),
   };

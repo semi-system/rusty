@@ -1,7 +1,7 @@
 //! The `dns.check` job: "are the records of this domain published?", answered by a service that can query DNS (admin web design, section 7).
 //!
 //! The admin web does not resolve names itself. `POST /api/v1/domains/{d}/dns/check` queues this job; the worker generates the records the same way
-//! `rustyctl domain dns` does (`rusty_core::dns::records_with_facts`), checks them against live DNS (`rusty_core::dns_check`, the same engine as
+//! `rustyctl domain dns` does (`rusty_core::dns::records_with_hosts`), checks them against live DNS (`rusty_core::dns_check`, the same engine as
 //! `rustyctl domain check`) and records the observations as drift state (`DnsStore::record_check`), which the web then shows. The check queries other
 //! people's name servers: one job checks one domain, and the queue's per-domain cap bounds how often a tenant can ask.
 
@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use rusty_core::config::OutboundConfig;
-use rusty_core::dns::{records_with_facts, MailFacts};
+use rusty_core::dns::MailFacts;
 use rusty_core::dns_check::{check_records, CheckOptions, DnsSource};
 use rusty_core::{DomainId, Result};
 use rusty_svc::{Context, Service};
@@ -59,7 +59,9 @@ impl<S: DnsSource + 'static> DnsCheckWorker<S> {
         let keys: Vec<(&str, &str, &str)> = stored.iter().map(|k| (k.selector.as_str(), k.algorithm.as_str(), k.public_key_b64.as_str())).collect();
         let relay = self.cfg.relay.as_ref();
         let facts = MailFacts { mail_host: &self.mail_host, public_ips: &self.cfg.public_ips, spf_include: relay.and_then(|r| r.spf_include.as_deref()) };
-        let (records, _warnings) = records_with_facts(domain, &facts, &keys)?;
+        let names = self.dns.host_names(id).await?;
+        let hosts: Vec<(&str, &str)> = names.iter().map(|(k, h)| (k.as_str(), h.as_str())).collect();
+        let (records, _warnings) = rusty_core::dns::records_with_hosts(domain, &facts, &keys, &hosts)?;
         let opts = CheckOptions { via_relay: relay.is_some(), ..CheckOptions::default() };
         let checks = match &self.second {
             Some(second) => rusty_core::dns_check::check_records_compared(self.source.as_ref(), second.as_ref(), &records, &opts).await,

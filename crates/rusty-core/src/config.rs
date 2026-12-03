@@ -27,7 +27,7 @@ pub use crate::config_store::{
     POOL_HEADROOM,
 };
 pub use crate::config_sections::{
-    valid_hostname, DnsCheckConfig, ImapConfig, LimitsConfig, Listen, LogFormat, Nameserver, OutboundConfig, RelayConfig,
+    clean_domain_host, valid_hostname, DnsCheckConfig, ImapConfig, LimitsConfig, Listen, LogFormat, Nameserver, OutboundConfig, RelayConfig,
     RelayTls, SmtpConfig, TlsConfig, TlsPolicy, DNS_CHECK_JOB_KIND,
 };
 

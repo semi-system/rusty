@@ -19,6 +19,8 @@ pub mod autoconfig;
 pub mod autodiscover;
 pub mod certs;
 pub mod dns;
+pub mod backup;
+pub mod hosts;
 pub mod health;
 pub mod import;
 pub mod live;

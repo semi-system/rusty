@@ -205,3 +205,22 @@ fn bad_or_too_many_spf_includes_are_refused() {
     i.spf_includes = &many;
     assert!(records_for_domain(&i).is_err(), "at most five: each one costs a DNS lookup of the ten SPF allows");
 }
+
+#[test]
+fn the_hosts_of_a_domain_have_required_address_records_and_nothing_else_changes() {
+    let ips: Vec<std::net::IpAddr> = vec!["192.0.2.10".parse().unwrap(), "2001:db8::10".parse().unwrap()];
+    let facts = rusty_core::dns::MailFacts { mail_host: "mail.example.com", public_ips: &ips, spf_include: None };
+    let (plain, _) = rusty_core::dns::records_with_facts("example.org", &facts, &[]).unwrap();
+    let (with, _) = rusty_core::dns::records_with_hosts("example.org", &facts, &[], &[("mail", "mail.example.org"), ("admin", "admin.example.org"), ("other", "x.example.org")]).unwrap();
+    assert_eq!(&with[..plain.len()], &plain[..], "the records of the domain come first and are the same");
+    let extra = &with[plain.len()..];
+    assert_eq!(extra.len(), 4, "an A and an AAAA for each of the two kinds; an unknown kind adds nothing");
+    assert!(extra.iter().all(|r| r.required == rusty_core::dns::Requirement::Required));
+    let by = |n: &str| extra.iter().filter(|r| r.name == n).map(|r| (r.rtype.as_str().to_owned(), r.value.clone())).collect::<Vec<_>>();
+    assert_eq!(by("mail.example.org"), [("A".to_owned(), "192.0.2.10".to_owned()), ("AAAA".to_owned(), "2001:db8::10".to_owned())]);
+    assert_eq!(by("admin.example.org").len(), 2);
+    assert!(extra.iter().all(|r| r.purpose.len() <= 128), "the purpose fits the column the check state keeps it in");
+    // No hosts: the same as before.
+    let (none, _) = rusty_core::dns::records_with_hosts("example.org", &facts, &[], &[]).unwrap();
+    assert_eq!(none, plain);
+}

@@ -40,7 +40,7 @@ fn hex(b: u8) -> Option<u8> {
 }
 
 /// A query-string value: `+` is a space, `%XX` a byte; text that is not UTF-8 or holds a control character is not understood.
-fn decode(raw: &str) -> Option<String> {
+pub(crate) fn decode(raw: &str) -> Option<String> {
     let b = raw.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -221,6 +221,10 @@ async fn import(app: &WebmailApp, req: Request) -> Response {
         return error(400, "invalid");
     }
     let account = session.account_id();
+    // A person who has no address book yet gets the defaults first (the same step the DAV service takes when a client first asks).
+    if app.dav.ensure_defaults(account).await.is_err() {
+        return error(503, "busy");
+    }
     let Ok(books) = app.dav.collections(account, "addressbook").await else { return error(503, "busy") };
     let Some(book) = books.iter().find(|c| c.name == "default").or(books.first()) else { return error(409, "no_address_book") };
     let mut result = Imported::default();

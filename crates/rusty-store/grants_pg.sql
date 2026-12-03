@@ -35,7 +35,7 @@ BEGIN
     GRANT SELECT, INSERT ON message_searches TO rusty_admin;   -- a platform administrator's search is asked for here and answered where the mailboxes are (docs/design-admin-search.md)
     GRANT SELECT ON backup_runs TO rusty_admin;   -- the Backups page of the admin web (docs/design-backup-status.md); the deployment tool writes with its own login
     GRANT SELECT, INSERT, UPDATE, DELETE ON domains, accounts, aliases, domain_aliases, lists, list_members, plans, capabilities, mailboxes,
-      domain_dkim_keys, dkim_retirements, domain_dns_config, domain_dns_event, domain_dns_state, domain_relays, domain_dns_extra, admin_grants, jobs TO rusty_admin;
+      domain_dkim_keys, dkim_retirements, domain_dns_config, domain_dns_event, domain_dns_state, domain_relays, domain_dns_extra, domain_hosts, domain_backups, domain_backup_runs, admin_grants, jobs TO rusty_admin;
     GRANT SELECT ON address_owners, _sqlx_migrations, schema_compat TO rusty_admin;
     GRANT SELECT ON service_heartbeats TO rusty_admin;   -- the monitor page
     GRANT SELECT, INSERT, UPDATE ON platform_settings TO rusty_admin;   -- the protocol switches (docs/design-protocols.md)
@@ -131,6 +131,10 @@ BEGIN
     GRANT UPDATE (last_used_at) ON app_passwords TO rusty_imap;
     GRANT SELECT, UPDATE ON mailbox_transfers TO rusty_imap;   -- the exports and imports of the admin web are done where the mailboxes are (docs/design-mailbox-transfers.md)
     GRANT SELECT, UPDATE ON imap_migrations TO rusty_imap;   -- the worker of the move from another IMAP server (docs/design-imap-migration.md)
+    GRANT SELECT ON dav_collections, dav_objects TO rusty_imap;   -- the calendars and address books go into the backup of a domain
+    GRANT SELECT ON domain_backups TO rusty_imap;   -- the backup of a domain to its own S3 is run where the mailboxes are (docs/design-domain-backup.md)
+    GRANT UPDATE (check_status, checked_at, check_requested_at, run_requested_at, enabled, next_run_at, running_since, last_state, last_word, updated_at) ON domain_backups TO rusty_imap;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON domain_backup_runs TO rusty_imap;
     GRANT SELECT, UPDATE ON message_searches TO rusty_imap;   -- the searches of the admin web are run where the mailboxes are (docs/design-admin-search.md)
     GRANT SELECT, INSERT ON mailbox_transfer_chunks TO rusty_imap;
     GRANT SELECT, INSERT, UPDATE, DELETE ON messages TO rusty_imap;
@@ -164,9 +168,10 @@ BEGIN
     GRANT SELECT, INSERT, DELETE ON totp_recovery TO rusty_webmail;
     GRANT SELECT, INSERT, UPDATE, DELETE ON sieve_scripts TO rusty_webmail;   -- the filters of the person (docs/design-sieve.md)
     GRANT SELECT ON dav_collections, dav_objects TO rusty_webmail;   -- the composer suggests the contacts of the person and the agenda lists their events (docs/design-caldav-carddav.md)
-    GRANT INSERT, UPDATE ON dav_objects TO rusty_webmail;   -- the import of a .vcf adds contacts through DavRepo::put, the DAV service's own write; no DELETE: the webmail removes nothing
+    GRANT INSERT, UPDATE, DELETE ON dav_objects TO rusty_webmail;   -- import, new events and the delete of a person's own objects (DavRepo::put and delete_as, the DAV service's own writes); the DELETE is guarded in the database: the transaction must name the owner (migration 0061)
     GRANT UPDATE (revision, updated_at) ON dav_collections TO rusty_webmail;   -- the change count of the address book (the sync token) that every write bumps
-    GRANT SELECT, DELETE ON dav_tombstones TO rusty_webmail;   -- a contact written again drops the tombstone of its name (DavRepo::put)
+    GRANT SELECT, DELETE ON dav_tombstones TO rusty_webmail;   -- a write drops the tombstone of its name (DavRepo::put); the webmail never writes a tombstone: the database does, when an object is deleted (migration 0061)
+    GRANT INSERT ON dav_collections TO rusty_webmail;   -- a person who has no calendar or address book yet gets the two defaults (DavRepo::ensure_defaults) when they first import contacts or add an event in the webmail; no UPDATE of a collection beyond the two columns above, no DELETE   -- a contact written again drops the tombstone of its name (DavRepo::put)
   END IF;
 
   -- rusty_dav: calendars and contacts (docs/design-caldav-carddav.md). It checks a password like the mail protocols (the accounts with their hashes, the app passwords, the second factor), keeps the
@@ -187,6 +192,7 @@ BEGIN
     GRANT SELECT (domain_id, selector, algorithm, public_key_b64) ON domain_dkim_keys TO rusty_dns;
     GRANT SELECT (domain_id, spf_include) ON domain_relays TO rusty_dns;
     GRANT SELECT ON domain_dns_extra TO rusty_dns;
+    GRANT SELECT (domain_id, kind, host) ON domain_hosts TO rusty_dns;   -- the zone of a hosted domain answers the host names of the domain (docs/design-tenant-hosts.md)
   END IF;
 
   -- rusty_outbound: the delivery worker. Claims and finishes jobs, reads the message and the DKIM and relay settings, writes the DNS check state.
@@ -194,6 +200,7 @@ BEGIN
     EXECUTE format('GRANT SELECT (%s) ON accounts TO rusty_outbound', cols);
     GRANT SELECT ON domains, aliases, domain_aliases, lists, list_members, mailboxes, folders, messages, deliveries, blobs, blob_locations, blob_stores, blob_backends, sealed_secrets,
       domain_dkim_keys, domain_relays, domain_dns_config TO rusty_outbound;
+    GRANT SELECT (domain_id, kind, host) ON domain_hosts TO rusty_outbound;   -- the DNS check looks for the records of the domain's host names too
     GRANT SELECT, INSERT, UPDATE, DELETE ON jobs, domain_dns_state, domain_dns_event TO rusty_outbound;
     GRANT INSERT ON mail_log TO rusty_outbound;   -- the delivery log (docs/design-queue.md)
     GRANT SELECT, INSERT, UPDATE ON job_turns TO rusty_outbound;   -- the turn order of the tenants (docs/design-fair-claim.md)

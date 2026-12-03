@@ -80,7 +80,7 @@ fn published(dns: &serde_json::Value, ptr: bool) -> Zone {
 }
 
 async fn setup(b: &Backend) -> (rusty_directory::DomainInfo, tempfile::TempDir) {
-    b.run(Command::DomainAdd { name: "example.org".into() }, &[]).await.unwrap();
+    b.run(Command::DomainAdd { name: "example.org".into(), mail_host: None, admin_host: None }, &[]).await.unwrap();
     let keys = tempfile::tempdir().unwrap();
     b.run_with_dkim(Command::DkimGenerate { domain: "example.org".into(), selector: "rusty".into() }, keys.path()).await.unwrap();
     (b.dir.find_domain("example.org").await.unwrap().unwrap(), keys)

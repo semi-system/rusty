@@ -53,6 +53,8 @@ pub trait PasswordReader {
 /// What the commands need from their environment.
 pub struct CtlEnv<'a> {
     pub directory: &'a Directory,
+    /// The host names of domains (`domain add --mail-host/--admin-host`); the composition root gives it for the commands that save them.
+    pub hosts: Option<&'a dyn rusty_store::HostsRepo>,
     pub passwords: &'a mut dyn PasswordReader,
     /// `hostname` of the configuration, for the DNS hints of `check`.
     pub hostname: Option<&'a str>,
@@ -632,14 +634,40 @@ async fn mailbox_import(env: &mut CtlEnv<'_>, addr: &str, file: &std::path::Path
         let bytes = std::fs::read(file).map_err(|e| CtlError::runtime(format!("cannot read the file: {e}")))?;
         crate::mbox::split(&bytes)
     };
-    let folders = mb.list_folders().await.map_err(|e| map_error(&e, "mailbox"))?;
-    let target = match find_folder(&folders, folder) {
-        Some(f) => f,
-        None => mb.create_folder(None, folder.unwrap_or("inbox")).await.map_err(|e| map_error(&e, "folder"))?,
-    };
+    let (stored, skipped) = import_messages(&mb, parsed, folder).await?;
+    Ok(Outcome::new(format!("{stored} messages imported, {skipped} skipped"), json!({ "imported": stored, "skipped": skipped })).failing(false))
+}
+
+/// The messages into a mailbox: into `folder` when one is named, else each into the folder its file says it was in (`X-Rusty-Folder`, as a backup or an export writes it), else the Inbox; a folder that does
+/// not exist is made. A message keeps the date and the flags of the file.
+async fn import_messages(mb: &rusty_store::Mailbox, parsed: Vec<crate::mbox::Parsed>, folder: Option<&str>) -> Result<(u64, u64), CtlError> {
+    let mut known: Vec<(String, rusty_core::FolderId)> = Vec::new();
+    for f in mb.list_folders().await.map_err(|e| map_error(&e, "mailbox"))? {
+        known.push((f.name.to_ascii_lowercase(), f.id));
+        known.push((f.role.to_ascii_lowercase(), f.id));
+    }
     let (mut stored, mut skipped) = (0u64, 0u64);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
     for m in parsed {
+        let name = folder.or(m.folder.as_deref()).map(str::trim).filter(|n| !n.is_empty()).unwrap_or("inbox");
+        let key = name.to_ascii_lowercase();
+        let target = match known.iter().find(|(n, _)| *n == key) {
+            Some((_, id)) => *id,
+            None if name.len() <= 200 && !name.chars().any(char::is_control) => match mb.create_folder(None, name).await {
+                Ok(id) => {
+                    known.push((key, id));
+                    id
+                }
+                Err(_) => {
+                    skipped += 1;
+                    continue;
+                }
+            },
+            None => {
+                skipped += 1;
+                continue;
+            }
+        };
         // The date the file gave it, else the time of the import; the flags it had.
         let date = m.internal_date.filter(|d| (0..=4_102_444_800).contains(d)).unwrap_or(now);
         match mb.append_dated(target, bytes::Bytes::from(m.raw), m.flags, date).await {
@@ -647,7 +675,97 @@ async fn mailbox_import(env: &mut CtlEnv<'_>, addr: &str, file: &std::path::Path
             Err(_) => skipped += 1,
         }
     }
-    Ok(Outcome::new(format!("{stored} messages imported, {skipped} skipped"), json!({ "imported": stored, "skipped": skipped })).failing(false))
+    Ok((stored, skipped))
+}
+
+/// `domain restore <dir>`: a backup of a domain (the folder of one backup) put back. The manifest comes first and every file is checked against it (size and SHA-256): a backup that does not verify restores
+/// nothing. Then what is missing is made: the domain, the accounts (with no password: set one with `account set-password`) and the aliases; then the mail of each account is imported into its folders.
+/// Calendars and address books (`calendars/`, `contacts/`) are not imported here: any calendar or contacts program takes the files.
+static NULL: Value = Value::Null;
+
+/// A field of a JSON object, or null (no indexing that could panic).
+fn jget<'a>(v: &'a Value, key: &str) -> &'a Value {
+    v.get(key).unwrap_or(&NULL)
+}
+
+async fn domain_restore(env: &mut CtlEnv<'_>, dir: &std::path::Path) -> Result<Outcome, CtlError> {
+    use sha2::{Digest, Sha256};
+    let read = |p: std::path::PathBuf| std::fs::read(&p).map_err(|e| CtlError::runtime(format!("cannot read {}: {e}", p.display())));
+    let manifest: Value = serde_json::from_slice(&read(dir.join("MANIFEST"))?).map_err(|_| CtlError::runtime("MANIFEST is not a manifest (this is not a finished backup)"))?;
+    if jget(&manifest, "format").as_u64() != Some(1) {
+        return Err(CtlError::runtime("MANIFEST: a format this tool does not know"));
+    }
+    let mut bad = Vec::new();
+    let files = jget(&manifest, "files").as_array().ok_or_else(|| CtlError::runtime("MANIFEST has no list of files"))?;
+    for f in files {
+        let (Some(name), Some(size), Some(sha)) = (jget(f, "name").as_str(), jget(f, "size").as_u64(), jget(f, "sha256").as_str()) else { return Err(CtlError::runtime("MANIFEST: a file entry is not complete")) };
+        if name.contains("..") || name.starts_with('/') || name.contains('\\') {
+            return Err(CtlError::runtime("MANIFEST: a file name that is not a path inside the backup"));
+        }
+        match std::fs::read(dir.join(name)) {
+            Ok(b) if b.len() as u64 == size && Sha256::digest(&b).iter().map(|x| format!("{x:02x}")).collect::<String>() == sha => {}
+            _ => bad.push(name.to_owned()),
+        }
+    }
+    if !bad.is_empty() {
+        return Err(CtlError::runtime(format!("the backup does not verify, nothing was restored; these files are missing or differ from the manifest: {}", bad.join(", "))));
+    }
+
+    let domain: Value = serde_json::from_slice(&read(dir.join("domain.json"))?).map_err(|_| CtlError::runtime("domain.json is not valid"))?;
+    let name = jget(&domain, "name").as_str().ok_or_else(|| CtlError::runtime("domain.json has no name"))?.to_owned();
+    let roster: Value = serde_json::from_slice(&read(dir.join("accounts.json"))?).map_err(|_| CtlError::runtime("accounts.json is not valid"))?;
+    let d = env.directory;
+    let dom = match d.find_domain(&name).await.map_err(|e| map_error(&e, "domain"))? {
+        Some(x) => x,
+        None => {
+            d.create_domain(&name).await.map_err(|e| map_error(&e, "domain"))?;
+            domain_named(d, &name).await?
+        }
+    };
+    let (mut made, mut aliases_made, mut stored, mut skipped) = (0u64, 0u64, 0u64, 0u64);
+    let mut without_mail = Vec::new();
+    for a in jget(&roster, "accounts").as_array().map_or(&[][..], Vec::as_slice) {
+        let Some(addr) = jget(a, "address").as_str() else { continue };
+        let (local, domain_part) = parse_address(addr).map_err(|e| map_error(&e, "address"))?;
+        if domain_part != name {
+            continue;
+        }
+        if d.find_account(addr).await.map_err(|e| map_error(&e, "account"))?.is_none() {
+            d.create_account(&local, dom.id, None, None).await.map_err(|e| map_error(&e, "account"))?;
+            made += 1;
+        }
+    }
+    for al in jget(&roster, "aliases").as_array().map_or(&[][..], Vec::as_slice) {
+        let (Some(alias), Some(target)) = (jget(al, "alias").as_str(), jget(al, "account").as_str()) else { continue };
+        let Ok((alias_local, alias_domain)) = parse_address(alias) else { continue };
+        if alias_domain != name {
+            continue;
+        }
+        if let Some(acc) = d.find_account(target).await.map_err(|e| map_error(&e, "account"))? {
+            // An alias that exists already (the role addresses the first account gets) is left as it is.
+            if d.add_alias(&alias_local, dom.id, acc.id).await.is_ok() {
+                aliases_made += 1;
+            }
+        }
+    }
+    for a in jget(&roster, "accounts").as_array().map_or(&[][..], Vec::as_slice) {
+        let Some(addr) = jget(a, "address").as_str() else { continue };
+        let (local, _) = parse_address(addr).map_err(|e| map_error(&e, "address"))?;
+        let file = dir.join("mail").join(format!("{}.mbox", local.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+') { c } else { '_' }).collect::<String>()));
+        if !file.is_file() {
+            without_mail.push(addr.to_owned());
+            continue;
+        }
+        let (mb, _) = mailbox_of(env, addr).await?;
+        let bytes = std::fs::read(&file).map_err(|e| CtlError::runtime(format!("cannot read the file: {e}")))?;
+        let (s, k) = import_messages(&mb, crate::mbox::split(&bytes), None).await?;
+        stored += s;
+        skipped += k;
+    }
+    let text = format!(
+        "restored {name}: {made} accounts made (no password: set one with `account set-password`), {aliases_made} aliases made, {stored} messages imported, {skipped} skipped; calendars and address books are in calendars/ and contacts/ for any client to import"
+    );
+    Ok(Outcome::new(text, json!({ "domain": name, "accounts_made": made, "aliases_made": aliases_made, "imported": stored, "skipped": skipped, "without_mail": without_mail })).failing(skipped > 0))
 }
 
 /// `blobs verify`: every blob the database still references must have its file. A read only. Exit status 1 when one is missing or a shard could not be read.
@@ -796,16 +914,29 @@ pub async fn execute(command: &Command, env: &mut CtlEnv<'_>) -> Result<Outcome,
     match command {
         Command::Help => Ok(Outcome::new(crate::args::USAGE, json!({ "usage": crate::args::USAGE }))),
 
-        Command::DomainAdd { name } => {
+        Command::DomainAdd { name, mail_host, admin_host } => {
             let d = env.directory;
+            let wanted: Vec<(&str, &String)> = [("mail", mail_host), ("admin", admin_host)].into_iter().filter_map(|(k, h)| h.as_ref().map(|h| (k, h))).collect();
+            // The names are saved with the domain; a command that asks for them without the store that keeps them says so before anything is made.
+            if !wanted.is_empty() && env.hosts.is_none() {
+                return Err(CtlError::runtime("the host names cannot be saved here: the command has no access to the store that keeps them".to_owned()));
+            }
             d.create_domain(name).await.map_err(|e| map_error(&e, "domain"))?;
             let info = domain_named(d, name).await?;
+            if let Some(hosts) = env.hosts {
+                for (kind, host) in &wanted {
+                    if let Err(e) = hosts.set(info.id, kind, host, None).await {
+                        // A name another domain has: the domain is not left half made.
+                        let _ = d.delete_domain(info.id).await;
+                        return Err(map_error(&e, "host"));
+                    }
+                }
+            }
+            let names: Vec<String> = wanted.iter().map(|(k, h)| format!("{k} host {h}")).collect();
+            let hosts_note = if names.is_empty() { String::new() } else { format!("\nnames: {}", names.join(", ")) };
             Ok(Outcome::new(
-                format!(
-                    "domain {} created\nnext: rustyctl account add postmaster@{} --prompt",
-                    info.name, info.name
-                ),
-                json!({ "domain": info.name, "status": info.status.as_str() }),
+                format!("domain {} created{hosts_note}\nnext: rustyctl account add postmaster@{} --prompt", info.name, info.name),
+                json!({ "domain": info.name, "status": info.status.as_str(), "mail_host": mail_host, "admin_host": admin_host }),
             ))
         }
 
@@ -1011,6 +1142,7 @@ pub async fn execute(command: &Command, env: &mut CtlEnv<'_>) -> Result<Outcome,
         Command::MailboxExport { addr, dir, maildir } => mailbox_export(env, addr, dir, *maildir).await,
 
         Command::MailboxImport { addr, file, folder } => mailbox_import(env, addr, file, folder.as_deref()).await,
+        Command::DomainRestore { dir } => domain_restore(env, dir).await,
 
         Command::AdminGrant { addr, domain } => admin_grant(env, addr, domain.as_deref()).await,
 
@@ -1313,8 +1445,10 @@ async fn records_of(env: &CtlEnv<'_>, dom: &DomainInfo) -> Result<(Vec<DnsRecord
     };
     let stored = env.dns.dkim_keys(dom.id).await.map_err(|e| map_error(&e, "dkim keys"))?;
     let keys: Vec<(&str, &str, &str)> = stored.iter().map(|k| (k.selector.as_str(), k.algorithm.as_str(), k.public_key_b64.as_str())).collect();
+    let names = env.dns.host_names(dom.id).await.map_err(|e| map_error(&e, "host names"))?;
+    let hosts: Vec<(&str, &str)> = names.iter().map(|(k, h)| (k.as_str(), h.as_str())).collect();
     let facts = rusty_core::dns::MailFacts { mail_host: host, public_ips: env.outbound.public_ips, spf_include: env.outbound.spf_include };
-    rusty_core::dns::records_with_facts(&dom.name, &facts, &keys).map_err(|e| map_error(&e, "dns records"))
+    rusty_core::dns::records_with_hosts(&dom.name, &facts, &keys, &hosts).map_err(|e| map_error(&e, "dns records"))
 }
 
 fn warning_text(code: &str) -> &'static str {

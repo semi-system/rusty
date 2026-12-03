@@ -436,3 +436,15 @@ dd {
   display: grid;
   gap: 0.2rem;
 }
+.agenda .actions {
+  display: inline-flex;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+.agenda .confirm {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  align-items: baseline;
+}

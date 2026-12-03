@@ -120,10 +120,15 @@ pub trait DavRepo: Send + Sync {
     async fn objects_in_range(&self, collection: i64, component: Option<&str>, from: Option<i64>, to: Option<i64>, limit: i64) -> Result<Vec<Object>>;
     async fn put(&self, collection: i64, new: &NewObject, pre: &Precondition) -> Result<PutResult>;
     async fn delete(&self, collection: i64, name: &str, pre: &Precondition) -> Result<DeleteResult>;
+    /// The delete of an object on behalf of the person `actor` (the webmail, whose database role is asked by the database to name the owner: migration 0061): the same delete, with the transaction saying who the person is. The database
+    /// refuses it (`Error::Invalid`) when `actor` is not the owner of the collection or their account is not active.
+    async fn delete_as(&self, actor: AccountId, collection: i64, name: &str, pre: &Precondition) -> Result<DeleteResult>;
     /// What changed since `since` (the revision of a token); `None` when tombstones the client needs were collected (it does a full sync).
     async fn changes_since(&self, collection: i64, since: i64, limit: i64) -> Result<Option<Changes>>;
     /// The cards of the address books of an account whose text holds `needle` (case does not matter; the characters of a pattern are taken as themselves), at most `limit`: what the composer of the webmail suggests from.
     async fn search_cards(&self, account: AccountId, needle: &str, limit: i64) -> Result<Vec<Object>>;
+    /// The object of an account with this UID in one of its collections of `kind` (`calendar` or `addressbook`), with the id of its collection: what the webmail finds an event by.
+    async fn object_by_uid(&self, account: AccountId, kind: &str, uid: &str) -> Result<Option<(i64, Object)>>;
     /// The collector: drop the tombstones older than [`TOMBSTONE_KEEP_SECS`] and raise the floor of their collections; how many went.
     async fn purge_tombstones(&self) -> Result<u64>;
 }
@@ -163,8 +168,10 @@ pub(crate) mod sql {
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, rs_now()) ON CONFLICT (collection_id, name) DO UPDATE SET uid = EXCLUDED.uid, etag = EXCLUDED.etag, body = EXCLUDED.body, size = EXCLUDED.size, \
         component = EXCLUDED.component, starts_at = EXCLUDED.starts_at, ends_at = EXCLUDED.ends_at, recurring = EXCLUDED.recurring, revision = EXCLUDED.revision, updated_at = EXCLUDED.updated_at";
     pub const DROP_TOMBSTONE: &str = "DELETE FROM dav_tombstones WHERE collection_id = $1 AND name = $2";
+    pub const REVISION_OF: &str = "SELECT revision FROM dav_collections WHERE id = $1";
+    pub const BY_UID: &str = "SELECT o.name, o.uid, o.etag, o.body, o.size, o.component, o.starts_at, o.ends_at, o.recurring, o.revision, o.updated_at, o.collection_id FROM dav_objects o JOIN dav_collections c ON c.id = o.collection_id WHERE c.account_id = $1 AND c.kind = $2 AND o.uid = $3 ORDER BY o.collection_id, o.name LIMIT 1";
+    pub const ACTOR: &str = "SELECT set_config('rusty.actor', $1, true)";
     pub const DELETE_OBJECT: &str = "DELETE FROM dav_objects WHERE collection_id = $1 AND name = $2";
-    pub const TOMBSTONE: &str = "INSERT INTO dav_tombstones (collection_id, name, revision, deleted_at) VALUES ($1, $2, $3, rs_now()) ON CONFLICT (collection_id, name) DO UPDATE SET revision = EXCLUDED.revision, deleted_at = EXCLUDED.deleted_at";
     pub const REVISION_AND_FLOOR: &str = "SELECT revision, tombstone_floor FROM dav_collections WHERE id = $1";
     pub const CHANGED: &str = "SELECT name, etag, revision FROM dav_objects WHERE collection_id = $1 AND revision > $2 ORDER BY revision, name LIMIT $3";
     pub const DELETED: &str = "SELECT name FROM dav_tombstones WHERE collection_id = $1 AND revision > $2 AND revision <= $3 ORDER BY revision, name";
