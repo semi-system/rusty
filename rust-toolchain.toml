@@ -3,6 +3,6 @@
 # `bash scripts/ci.sh`, fix any new lints in the same change, and keep `rust-version` in
 # Cargo.toml as the minimum supported version.
 [toolchain]
-channel = "1.99.1"
+channel = "1.100.0"
 components = ["clippy", "rustfmt"]
 targets = ["x86_64-unknown-linux-musl"]
