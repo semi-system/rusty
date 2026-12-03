@@ -273,6 +273,57 @@ impl S3Client {
         }
     }
 
+    /// Begin a multipart upload of `key`: the id every part and the end are tied to. The parts are put with [`S3Client::part`] and the object appears only at [`S3Client::complete`].
+    pub async fn begin_multipart(&self, key: &str) -> std::result::Result<String, S3Fail> {
+        let reply = self.call("POST", Some(&self.object_key(key)), &[("uploads", String::new())], &[], &[], MAX_SMALL_REPLY).await?;
+        if reply.status != 200 {
+            return Err(classify(&reply));
+        }
+        let text = std::str::from_utf8(&reply.body).map_err(|_| S3Fail::Protocol)?;
+        xml::text_of(text, "UploadId").filter(|id| !id.is_empty() && id.len() <= 512 && !id.contains(char::is_control)).ok_or(S3Fail::Protocol)
+    }
+
+    /// One part (1 to 10000; all but the last at least 5 MiB for S3 proper) of a multipart upload, with its SHA-256 signed. Returns the tag the end needs.
+    pub async fn part(&self, key: &str, upload: &str, number: u32, body: Bytes) -> std::result::Result<String, S3Fail> {
+        let query = [("partNumber", number.to_string()), ("uploadId", upload.to_owned())];
+        let reply = self.call("PUT", Some(&self.object_key(key)), &query, &[], &body, MAX_SMALL_REPLY).await?;
+        if reply.status != 200 {
+            return Err(classify(&reply));
+        }
+        reply.header("etag").filter(|t| !t.is_empty() && t.len() <= 256 && !t.contains(char::is_control)).map(str::to_owned).ok_or(S3Fail::Protocol)
+    }
+
+    /// Put the parts together: the object appears whole, or not at all.
+    pub async fn complete(&self, key: &str, upload: &str, parts: &[(u32, String)]) -> std::result::Result<(), S3Fail> {
+        let mut body = String::from("<CompleteMultipartUpload>");
+        for (n, tag) in parts {
+            body.push_str(&format!("<Part><PartNumber>{n}</PartNumber><ETag>{}</ETag></Part>", xml::escape(tag)));
+        }
+        body.push_str("</CompleteMultipartUpload>");
+        let reply = self.call("POST", Some(&self.object_key(key)), &[("uploadId", upload.to_owned())], &[], body.as_bytes(), MAX_SMALL_REPLY).await?;
+        if reply.status != 200 {
+            return Err(classify(&reply));
+        }
+        // S3 may answer 200 and put the failure in the body.
+        match std::str::from_utf8(&reply.body) {
+            Ok(t) if t.contains("<Error>") => Err(match classify(&reply) {
+                S3Fail::Protocol => S3Fail::Server,
+                other => other,
+            }),
+            Ok(_) => Ok(()),
+            Err(_) => Err(S3Fail::Protocol),
+        }
+    }
+
+    /// Give up an upload: what was put is removed. Aborting what is not there is not an error.
+    pub async fn abort_multipart(&self, key: &str, upload: &str) -> std::result::Result<(), S3Fail> {
+        let reply = self.call("DELETE", Some(&self.object_key(key)), &[("uploadId", upload.to_owned())], &[], &[], MAX_SMALL_REPLY).await?;
+        match reply.status {
+            200 | 204 | 404 => Ok(()),
+            _ => Err(classify(&reply)),
+        }
+    }
+
     /// One page of the objects whose key starts with `prefix` (relative to the configured prefix), after `token`.
     pub async fn list(&self, prefix: &str, token: Option<&str>) -> std::result::Result<ListPage, S3Fail> {
         let mut query = vec![("list-type", "2".to_owned()), ("max-keys", PAGE.to_string()), ("prefix", self.object_key(prefix))];

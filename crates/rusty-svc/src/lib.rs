@@ -35,6 +35,9 @@ mod migration;
 mod search;
 mod transfer;
 mod valkey_throttle;
+mod cert_check;
+mod host_cert_format;
+mod sni;
 mod tls;
 
 pub use budget::MemoryBudget;
@@ -62,6 +65,9 @@ pub use secret::{FileSecretSource, SecretSource, MAX_SECRET_BYTES};
 pub use service::{run_services, ListenerService, Service};
 pub use throttle::{throttle_keys, AttemptPermit, AuthThrottle, Clock, RateLimiter, SystemClock, Verdict};
 pub use valkey_throttle::ValkeyThrottle;
+pub use cert_check::{check_host_cert, CertInfo};
+pub use host_cert_format::{clean_host, host_id, open_host_cert, open_host_cert_by_id, seal_host_cert, HOST_CERT_KIND, HOST_CERT_PURPOSE};
+pub use sni::{CertRefreshService, CertSource, HostCert, LayeredCertResolver, Refreshed, SniCertResolver, CERT_REFRESH};
 pub use tls::{
     certified_key, parse_cert_chain, parse_private_key, CertResolver, FileCertResolver, StaticCertResolver,
     TlsProvider, MAX_CERT_CHAIN,

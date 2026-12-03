@@ -78,7 +78,7 @@ pub struct StoreSection {
     /// and `rustyctl` do that in `storecfg`). Never deserialized, so a configuration file cannot turn it on.
     #[serde(skip)]
     pub password_from_dev_env: bool,
-    /// `url` names a connection pooler in transaction mode (PgBouncer): the server-side prepared statement cache is switched off, and the connections that need a
+    /// `url` names a connection pooler in transaction mode (PgBouncer 1.21 or later with `max_prepared_statements` above 0, which tracks the named prepared statements): the connections that need a
     /// session (the change feed's `LISTEN`, `rustyctl db migrate`) go to `direct_url` instead. Requires `direct_url`.
     #[serde(default)]
     pub pooler: bool,

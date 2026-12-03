@@ -18,14 +18,14 @@ async fn a_platform_administrator_sets_the_two_hosts_and_a_domain_administrator_
 
     let put = root.mutate("PUT", "/api/v1/domains/one.test/hosts", Some(json!({ "mail_host": " Mail.One.TEST ", "admin_host": "admin.one.test" }))).await;
     assert_eq!(put.status, 200, "{}", put.body);
-    assert_eq!(put.json(), json!({ "mail": { "host": "mail.one.test", "state": "pending" }, "admin": { "host": "admin.one.test", "state": "pending" } }));
+    assert_eq!(put.json(), json!({ "mail": { "host": "mail.one.test", "state": "pending", "cert_source": "none", "cert_not_after": null }, "admin": { "host": "admin.one.test", "state": "pending", "cert_source": "none", "cert_not_after": null } }));
     conforms(&put.json(), "DomainHosts");
     conforms(&put.json()["mail"], "DomainHost");
     assert_eq!(boss.get("/api/v1/domains/one.test/hosts").await.json(), put.json(), "the domain's own administrator reads them");
     assert_eq!(boss.mutate("PUT", "/api/v1/domains/one.test/hosts", Some(json!({ "mail_host": "x.one.test" }))).await.status, 403, "and may not change them");
     // A field that is absent is left as it is; an empty one removes the host.
     let only_admin = root.mutate("PUT", "/api/v1/domains/one.test/hosts", Some(json!({ "admin_host": "" }))).await;
-    assert_eq!(only_admin.json(), json!({ "mail": { "host": "mail.one.test", "state": "pending" }, "admin": null }));
+    assert_eq!(only_admin.json(), json!({ "mail": { "host": "mail.one.test", "state": "pending", "cert_source": "none", "cert_not_after": null }, "admin": null }));
 }
 
 #[tokio::test]
@@ -74,4 +74,65 @@ async fn the_dns_page_lists_the_address_records_of_the_hosts_of_the_domain() {
     }
     let plain = root.get("/api/v1/domains/plain.test/dns").await.json()["records"].as_array().unwrap().clone();
     assert!(plain.iter().all(|x| !x["purpose"].as_str().unwrap_or("").starts_with("Your ")), "a domain without host names has none of these records");
+}
+
+fn pem(names: &[&str], not_after: (i32, u8, u8)) -> (String, String) {
+    let mut params = rcgen::CertificateParams::new(names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>()).unwrap();
+    params.not_before = rcgen::date_time_ymd(2020, 1, 1);
+    params.not_after = rcgen::date_time_ymd(not_after.0, not_after.1, not_after.2);
+    let key = rcgen::KeyPair::generate().unwrap();
+    let cert = params.self_signed(&key).unwrap();
+    (cert.pem(), key.serialize_pem())
+}
+
+#[tokio::test]
+async fn a_certificate_uploaded_for_a_host_is_checked_sealed_kept_and_can_be_taken_away() {
+    let r = rig().await;
+    make_admin(&r, "root@home.test", false).await;
+    make_admin(&r, "boss@one.test", true).await;
+    let root = Client::sign_in(r.addr, "root@home.test").await;
+    let boss = Client::sign_in(r.addr, "boss@one.test").await;
+    root.mutate("PUT", "/api/v1/domains/one.test/hosts", Some(json!({ "mail_host": "mail.one.test" }))).await;
+    let path = "/api/v1/domains/one.test/hosts/mail/certificate";
+    let (cert, key) = pem(&["mail.one.test"], (2090, 1, 1));
+
+    // The domain's own administrator uploads it: sealed to the host's name, the host ready, the source and the end shown, and nothing of it echoed.
+    let put = boss.mutate("PUT", path, Some(json!({ "certificate": cert, "private_key": key }))).await;
+    assert_eq!(put.status, 200, "{}", put.body);
+    conforms(&put.json(), "DomainHosts");
+    let mail = &put.json()["mail"];
+    assert_eq!((mail["state"].as_str(), mail["cert_source"].as_str(), mail["cert_not_after"].as_i64()), (Some("ready"), Some("uploaded"), Some(3_786_912_000)), "{}", put.body);
+    assert!(!put.body.contains("PRIVATE KEY") && !put.body.contains("BEGIN CERTIFICATE"));
+    let id = rusty_svc::host_id("mail.one.test");
+    let row = r.outbound.repos().sealed.get(rusty_svc::HOST_CERT_KIND, id, rusty_svc::HOST_CERT_PURPOSE).await.unwrap().expect("sealed");
+    let plain = r.unsealer.unseal(&rusty_seal::Context::new(rusty_svc::HOST_CERT_KIND, id, rusty_svc::HOST_CERT_PURPOSE).unwrap(), &row.sealed).unwrap();
+    assert!(String::from_utf8_lossy(&plain).contains("mail.one.test"), "what the services will open names the host");
+
+    // What is wrong is refused with one fixed reason, and nothing changes.
+    let (other_cert, other_key) = pem(&["mail.two.test"], (2090, 1, 1));
+    let (old_cert, old_key) = pem(&["mail.one.test"], (2021, 1, 1));
+    for (c, k, reason) in [
+        (&other_cert, &other_key, "the certificate does not cover the host name"),
+        (&cert, &other_key, "the private key does not match the certificate"),
+        (&old_cert, &old_key, "the certificate has expired"),
+        (&"not pem".to_owned(), &key, "the certificate is not a PEM chain"),
+    ] {
+        let bad = boss.mutate("PUT", path, Some(json!({ "certificate": c, "private_key": k }))).await;
+        assert_eq!((bad.status, bad.json()["reason"].as_str()), (400, Some(reason)), "{}", bad.body);
+    }
+    assert_eq!(boss.mutate("PUT", path, Some(json!({ "certificate": cert, "private_key": key, "x": 1 }))).await.status, 400);
+    assert_eq!(boss.mutate("PUT", "/api/v1/domains/one.test/hosts/webmail/certificate", Some(json!({ "certificate": cert, "private_key": key }))).await.status, 400, "kind is mail or admin");
+    assert_eq!(boss.mutate("PUT", "/api/v1/domains/one.test/hosts/admin/certificate", Some(json!({ "certificate": cert, "private_key": key }))).await.status, 404, "the domain has no admin host");
+    assert_eq!(root.get("/api/v1/domains/one.test/hosts").await.json()["mail"]["cert_source"], "uploaded", "the good one stands");
+
+    // Another domain's administrator cannot reach it; taking it away puts the host back to pending, and a second time there is nothing.
+    make_admin(&r, "eve@two.test", true).await;
+    let eve = Client::sign_in(r.addr, "eve@two.test").await;
+    assert_eq!(eve.mutate("PUT", path, Some(json!({ "certificate": cert, "private_key": key }))).await.status, 404);
+    let gone = boss.mutate("DELETE", path, None).await;
+    assert_eq!(gone.status, 200, "{}", gone.body);
+    let mail = &gone.json()["mail"];
+    assert_eq!((mail["state"].as_str(), mail["cert_source"].as_str(), mail["cert_not_after"].is_null()), (Some("pending"), Some("none"), true));
+    assert!(r.outbound.repos().sealed.get(rusty_svc::HOST_CERT_KIND, id, rusty_svc::HOST_CERT_PURPOSE).await.unwrap().is_none());
+    assert_eq!(boss.mutate("DELETE", path, None).await.status, 404);
 }

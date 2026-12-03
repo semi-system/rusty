@@ -13,6 +13,7 @@
   import Dns from './Dns.svelte';
   import Relay from './Relay.svelte';
   import Storage from './Storage.svelte';
+  import Backup from './Backup.svelte';
   import MonitorPage from './Monitor.svelte';
   import ProtocolsPage from './Protocols.svelte';
   import AuditPage from './Audit.svelte';
@@ -32,7 +33,7 @@
   let { app, me }: { app: App; me: Me } = $props();
 
   // A route never ends in a domain name: the server answers a path that looks like a file with 404 (see docs/admin-web-frontend.md).
-  type Page = 'search' | 'backups' | 'certificates' | 'stats' | 'platform' | 'audit' | 'domains' | 'overview' | 'accounts' | 'aliases' | 'dkim' | 'dns' | 'relay' | 'storage' | 'routing' | 'queue' | 'settings' | 'monitor' | 'protocols' | 'plans' | 'administrators';
+  type Page = 'search' | 'backups' | 'certificates' | 'stats' | 'platform' | 'audit' | 'domains' | 'overview' | 'accounts' | 'aliases' | 'dkim' | 'dns' | 'relay' | 'storage' | 'backup' | 'routing' | 'queue' | 'settings' | 'monitor' | 'protocols' | 'plans' | 'administrators';
   const routes: Route<Page>[] = [
     { pattern: '/', value: 'domains' },
     { pattern: '/monitor', value: 'monitor' },
@@ -55,6 +56,7 @@
     { pattern: '/domains/{name}/stats', value: 'stats' },
     { pattern: '/domains/{name}/settings', value: 'settings' },
     { pattern: '/domains/{name}/storage', value: 'storage' },
+    { pattern: '/domains/{name}/backup', value: 'backup' },
   ];
   const match = $derived(matchRoute(routes, nav.path));
   const name = $derived(match?.params.name ?? '');
@@ -209,6 +211,8 @@
           <QueuePage {app} {name} />
         {:else if match.value === 'stats'}
           <StatsPage {app} {name} />
+        {:else if match.value === 'backup'}
+          <Backup {app} {name} />
         {:else if match.value === 'settings'}
           <SettingsPage {app} {me} {name} />
         {:else}

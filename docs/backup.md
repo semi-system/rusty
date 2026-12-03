@@ -77,6 +77,33 @@ database) and are fixed. Repeat the drill after any change to the stack, on a co
 ./rusty-swarm verify
 ```
 
+## The backup of one domain, to the domain's backup S3
+
+Another thing from the backups above: those protect the platform; this one is the **domain administrator's**, for the data of one domain (docs/design-domain-backup.md). In the admin web, the Backup tab of the domain: the administrator enters **a backup S3 of their own**
+(an endpoint, a bucket and keys that have nothing to do with the S3 that holds the mail), chooses how often and how many copies to keep, tests the connection, and turns it on. It is **off until then**: mail takes a lot of room.
+
+What one backup is on the bucket (a folder named by its UTC time, `<prefix>/20261203T030000Z/`):
+
+| File | Content |
+|---|---|
+| `mail/<account>.mbox` | all the mail of the account, every folder (`X-Rusty-Folder` names the folder; the flags are the usual `Status` and `X-Status` headers) |
+| `calendars/<account>/<name>.ics` | one calendar: the events and to-dos of a calendar with the time zones they use |
+| `contacts/<account>/<name>.vcf` | the vCards of an address book |
+| `accounts.json`, `domain.json` | the accounts (address, status), the aliases and the name of the domain; never a password hash or a key |
+| `MANIFEST` | put **last**: the format version, the times, the counts and, for every file, its size and SHA-256 |
+
+A folder with no `MANIFEST` is not a backup (the run did not finish) and is never counted or kept as one. Each backup is a whole copy; the copies beyond the number to keep are removed **after** a good run, never before, and a run that fails removes nothing that stands.
+Passwords are not in a backup, and the platform does not encrypt it: the bucket's own encryption and access rules are the protection.
+
+**Restore**: download the folder of one backup from the bucket (any S3 tool: `aws s3 sync`, `rclone`, `mc mirror`) and run
+
+```sh
+rustyctl domain restore ./20261203T030000Z
+```
+
+It checks every file against the `MANIFEST` (size and SHA-256) first: a backup that does not verify restores **nothing**. Then it makes what is missing (the domain, the accounts, the aliases) and imports the mail of each account into its own folders, with its dates and flags. Accounts made this way have **no password**: set one with `rustyctl account set-password`. Run it again and no account is made twice (the mail is added again, so restore into an empty account). `mailbox import <addr> <file.mbox>` now also puts each message in the folder its file names.
+Check a file against the `MANIFEST` first: `sha256sum mail/alice.mbox` equals the `sha256` of that file in it. Calendars and address books are imported by any calendar or contacts program.
+
 ## A copy off the machine, on an S3 (`BACKUP_S3_*`)
 
 A backup on the disk it protects is one disk failure from nothing. With `BACKUP_S3_BUCKET` in `swarm.env` (and `BACKUP_S3_ENDPOINT`, `BACKUP_S3_ACCESS_KEY`, `BACKUP_S3_SECRET_KEY_FILE`, `BACKUP_ENCRYPT_KEY_FILE`; `swarm.env.example` has them) the tool

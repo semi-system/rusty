@@ -215,7 +215,7 @@ A new migration takes the next number.
 * **PgBouncer (transaction pooling)** in front of the database, tested: `scripts/ci-pgb-suites.sh` runs the whole test workspace through PgBouncer 1.26 (image pinned in `deploy/images.lock`,
   `scripts/pgb-up.sh`), the code under test on the pooler and the fixtures direct. Settings that matter:
   * `pool_mode = transaction` and `max_prepared_statements = 200` (PgBouncer 1.21 or later keeps the client's prepared statements across server connections, so the statement cache of
-    the client stays on). Without that setting set `[store] pooler = true`: the client then sends every statement unprepared.
+    the client stays on). **That setting is required**: without it (or with PgBouncer older than 1.21) statements fail at random, because a statement prepared on one server connection is executed on another. `[store] pooler = true` does not switch prepared statements off; it is what sends the change feed and the migrations directly to the database.
   * `auth_type = scram-sha-256` with an `auth_query` (or a user list that holds each role's secret); `ignore_startup_parameters = extra_float_digits,options,application_name`;
     server connections are pooled per (database, role), so `default_pool_size` per role is what counts against the server's `max_connections`.
   * Two kinds of connection must not go through the pooler: the change feed's `LISTEN` (a session) and the migrations (DDL). With `[store] pooler = true` and

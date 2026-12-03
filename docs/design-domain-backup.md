@@ -1,6 +1,6 @@
 # Backup of a domain to the domain's own S3
 
-Status: **design, decided by the owner** (2026-12-02), nothing built yet. The backup of the platform's own database that `rusty-swarm backup` makes (`docs/backup.md`, with its optional copy on an S3) is the operator's and is another thing.
+Status: **design, decided by the owner** (2026-12-02), in progress. The backup S3 is **a separate S3 address that the domain administrator enters** (its own endpoint, bucket and keys), not the S3 that holds the domain's mailboxes (`blob_stores`): the two are independent, and may be different providers. The backup of the platform's own database that `rusty-swarm backup` makes (`docs/backup.md`, with its optional copy on an S3) is the operator's and is another thing.
 
 ## 1. The decision
 
@@ -17,7 +17,7 @@ On the domain's page, a panel **Backup** (off, with the words of the decision ab
 | Field | Rule |
 |---|---|
 | **Turn on** | off by default; turning it on needs the fields below to be valid and a **connection check** to have passed |
-| **S3 endpoint, region, bucket, prefix, path style** | the endpoint is checked like the one of a blob store (`https`, or `http` only to a name in the stack; no address of a private network: the same policy as `crates/rusty-s3/src/policy.rs`) |
+| **S3 endpoint, region, bucket, prefix, path style** | the endpoint is checked like the one of a blob store (`https` and a public host: the policy of `rusty_core::storage_policy::validate_tenant_s3`) |
 | **Access key and secret key** | sealed (section 4); never shown again, only replaced |
 | **How often** | every day, every 3 days, every week, every 2 weeks, every month; and **at which hour (UTC)** it starts (default 03) |
 | **Copies to keep** | 1 to 30, default 2 |
@@ -46,7 +46,7 @@ Migration `domain_backups`:
 
 * `domain_backups(domain_id PK references domains ON DELETE CASCADE, enabled bool NOT NULL DEFAULT false, endpoint, region, bucket, prefix, path_style, interval_hours, start_hour, keep, next_run_at, running_since, last_state, last_word, created_at, updated_at)`: the non-secret part.
 * `domain_backup_runs(id, domain_id, started_at, finished_at, state, word, accounts, messages, bytes)`: the history (the last 20 per domain are kept; the collector removes the rest).
-* **The keys are sealed secrets** (`docs/sealed-secrets.md`; owner kind `domainbackup`, purposes `access-key` and `secret-key`), written by the admin service, which cannot read them back, and opened only by the service that runs the backup, as the keys of a tenant's blob store are.
+* **The keys are sealed secrets** (`docs/sealed-secrets.md`; owner kind `domain`, so they go with the domain; purposes `backup-access-key` and `backup-secret-key`), written by the admin service, which cannot read them back, and opened only by the service that runs the backup, as the keys of a tenant's blob store are.
 * **The admin web never reads mail** (the rule of `docs/design-mailbox-transfers.md`): it asks (the table), and the service that holds the mailboxes does the work.
 
 ## 5. Who does it
@@ -69,7 +69,7 @@ The **IMAP service** (it holds the mailboxes and the unsealing key, and already 
 
 ## 7. Restore
 
-A backup is a restore **by the tools that exist**, not by a new one at first: the accounts are made again from `accounts.json` (the admin web or `rustyctl`, with new passwords); each `mail/<account>.mbox` is imported into the account (`Mailbox` > import in the admin web, or `rustyctl mailbox import`);
+`rustyctl domain restore <dir>` (built): it verifies the downloaded folder against the manifest, makes the missing domain, accounts (with no password) and aliases, and imports each `mail/<account>.mbox` into its folders. Calendars and address books are imported by any client.
 the `.ics` and `.vcf` files are imported by any calendar or contacts program (or put through CalDAV). `docs/backup.md` gets the page for it. A `rustyctl domain restore` that does all of this from the bucket is a later step.
 
 ## 8. Steps (each a pull request with tests)

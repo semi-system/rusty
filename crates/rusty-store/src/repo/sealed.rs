@@ -44,6 +44,8 @@ pub trait SealedRepo: Send + Sync {
     async fn get(&self, kind: &str, id: i64, purpose: &str) -> Result<Option<SealedRow>>;
     /// The secrets of one owner without their ciphertext, ordered by purpose.
     async fn meta(&self, kind: &str, id: i64) -> Result<Vec<SealedMeta>>;
+    /// Every secret of one owner kind and purpose, ciphertext included (the certificates people uploaded for host names: the owner id is the id of the name).
+    async fn list_kind(&self, kind: &str, purpose: &str) -> Result<Vec<SealedRow>>;
     /// Remove one secret; whether there was one.
     async fn delete(&self, kind: &str, id: i64, purpose: &str) -> Result<bool>;
 }
@@ -57,5 +59,6 @@ pub(crate) mod sql {
         WHERE owner_kind = $1 AND owner_id = $2 AND purpose = $3";
     pub const META: &str = "SELECT owner_kind, owner_id, purpose, key_id, sealed_len, created_at, updated_at \
         FROM sealed_secrets WHERE owner_kind = $1 AND owner_id = $2 ORDER BY purpose";
+    pub const LIST_KIND: &str = "SELECT owner_kind, owner_id, purpose, key_id, sealed, created_at, updated_at FROM sealed_secrets WHERE owner_kind = $1 AND purpose = $2 ORDER BY owner_id";
     pub const DELETE: &str = "DELETE FROM sealed_secrets WHERE owner_kind = $1 AND owner_id = $2 AND purpose = $3";
 }
