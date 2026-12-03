@@ -215,8 +215,14 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
                 return 1;
             }
         };
-        if let rusty_ctl::Command::CertsExport { dir } = &parsed.command {
-            let done = export_certs(&cfg, &store, dir).await;
+        if let rusty_ctl::Command::CertsExport { dir, lists } = &parsed.command {
+            let done = match export_certs(&cfg, &store, dir).await {
+                Ok(n) => match lists {
+                    Some(lists) => export_host_lists(&store, lists).await.map(|()| n),
+                    None => Ok(n),
+                },
+                Err(e) => Err(e),
+            };
             let _ = store.close().await;
             return match done {
                 Ok(n) => {
@@ -354,6 +360,12 @@ pub async fn export_certs(cfg: &StartupConfig, store: &Store, dir: &std::path::P
     let Some(unsealer) = crate::daemon::unsealer_of(cfg, &secrets)? else { return Err(rusty_core::Error::Invalid("set [unsealing] key_files: the certificates are sealed".into())) };
     let source = rusty_s3::DbCertSource::new(rusty_store::SealedReader::with_repo(store.repos().sealed.clone()), std::sync::Arc::new(unsealer));
     crate::certs_export::write_dir(dir, &source.certs().await?)
+}
+
+/// The mail hosts of the domains, one name a line, for the edge's routing.
+pub async fn export_host_lists(store: &Store, dir: &std::path::Path) -> rusty_core::Result<()> {
+    let mail: Vec<String> = store.repos().hosts.all().await?.into_iter().filter(|h| h.kind == "mail").map(|h| h.host).collect();
+    crate::certs_export::write_list(dir, "mail-hosts.lst", &mail)
 }
 
 /// `db migrate` and `db status`: the migrator role against Postgres directly; never the daemon's role,

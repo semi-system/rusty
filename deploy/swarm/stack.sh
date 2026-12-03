@@ -243,6 +243,8 @@ conf_haproxy() {
       if [ "$TLS_MODE" = acme ]; then wm_crt=' crt "@certs/webmail.pem"'; else wm_crt=' crt /var/lib/haproxy/certs/webmail.pem'; fi
     fi
   fi
+  local tenant_keep="/^#TENANT /d"
+  ! { hosts_served && [ -n "$WEBMAIL_HOST" ]; } || tenant_keep="s|^#TENANT ||"
   local hosts_crt=""
   ! hosts_served || hosts_crt=" crt /var/lib/haproxy/hosts"
   local hosts_keep="/^#HOSTS /d" platform="" redirect="" h
@@ -254,7 +256,7 @@ conf_haproxy() {
   fi
   local dav_keep="/^#DAV /d"
   [ "$DAV" != 1 ] || dav_keep="s|^#DAV ||"
-  sed -e "$hosts_keep" -e "s|@PLATFORM_ONLY@|$platform|g" -e "s|@CHALLENGE_STAYS@|$redirect|g" -e "s|@HOSTS_CRT@|$hosts_crt|g" -e "$dav_keep" -e "$wm_own" -e "$wm_keep" -e "s|@WEBMAIL_CRT@|$wm_crt|g" -e "s|@WEBMAIL_HOST@|${WEBMAIL_HOST:-}|g" -e "/^${drop}/d" -e "s|^${keep}||" \
+  sed -e "$tenant_keep" -e "$hosts_keep" -e "s|@PLATFORM_ONLY@|$platform|g" -e "s|@CHALLENGE_STAYS@|$redirect|g" -e "s|@HOSTS_CRT@|$hosts_crt|g" -e "$dav_keep" -e "$wm_own" -e "$wm_keep" -e "s|@WEBMAIL_CRT@|$wm_crt|g" -e "s|@WEBMAIL_HOST@|${WEBMAIL_HOST:-}|g" -e "/^${drop}/d" -e "s|^${keep}||" \
       -e "$([ "$ADMIN_PROXY" = 1 ] || echo '/server-template admin/s/ send-proxy-v2//')" \
       -e 's/\(server-template [a-z-]* [0-9]-[0-9]\) \([a-z-]*\):/\1 tasks.\2:/' \
       -e "s|@MAIL_HOST@|$MAIL_HOST|g" -e "s|@ADMIN_HOST@|$ADMIN_HOST|g" -e "s|@ADMIN_ALLOW@|$allow|g" -e "s|@CONTACT@|${CONTACT:-}|g" -e "s|@ACME_DIRECTORY@|$dir|g" \
@@ -612,7 +614,7 @@ gen_stack() {
         printf '      - edgedata:/var/lib/haproxy\n      - type: tmpfs\n        target: /run/ha\n        tmpfs: { mode: 1777 }\n'
       fi
       # The directory of the host certificates must exist before HAProxy reads its configuration.
-      ! hosts_served || printf '    command: [sh, -c, "mkdir -p /var/lib/haproxy/hosts && exec docker-entrypoint.sh haproxy -f /usr/local/etc/haproxy/haproxy.cfg"]\n'
+      ! hosts_served || printf '    command: [sh, -c, "mkdir -p /var/lib/haproxy/hosts /var/lib/haproxy/lists && touch /var/lib/haproxy/lists/mail-hosts.lst && exec docker-entrypoint.sh haproxy -f /usr/local/etc/haproxy/haproxy.cfg"]\n'
       printf '    sysctls: { net.ipv4.ip_unprivileged_port_start: 0 }\n    ports:\n'
       local p
       local ports="25 80 110 143 443 465 587 993 995 4190"
@@ -713,7 +715,7 @@ conf_certs() { head_common; blk_unseal; blk_store gc; }
 gen_certs_stack() {
   load_names
   # As the user of HAProxy (99): the directory and the files are its own.
-  printf 'version: "3.9"\nservices:\n  certs:\n    image: %s\n    user: "99:99"\n    entrypoint: [/usr/local/bin/rustyctl]\n    command: [--config, /etc/rusty/certs.toml, certs, export, /var/lib/haproxy/hosts]\n    read_only: true\n    cap_drop: [ALL]\n' "$(rusty_image "")"
+  printf 'version: "3.9"\nservices:\n  certs:\n    image: %s\n    user: "99:99"\n    entrypoint: [/usr/local/bin/rustyctl]\n    command: [--config, /etc/rusty/certs.toml, certs, export, /var/lib/haproxy/hosts, /var/lib/haproxy/lists]\n    read_only: true\n    cap_drop: [ALL]\n' "$(rusty_image "")"
   y_hosts
   printf '    volumes:\n      - edgedata:/var/lib/haproxy\n    deploy:\n      mode: replicated-job\n      restart_policy: { condition: none }\n      placement:\n        constraints: ["node.role == manager"]\n    secrets:\n'
   y_secret pg_gc pg_gc 99
