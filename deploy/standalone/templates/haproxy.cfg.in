@@ -126,6 +126,9 @@ frontend admin_https
 #TENANT     # The mail hosts of the other domains (the list is written by `certs sync`): the webmail.
 #TENANT     acl tenant_mail hdr(host),lower,field(1,:) -m str -f /var/lib/haproxy/lists/mail-hosts.lst
 #TENANT     http-request allow if tenant_mail
+#TENANT     # As on the platform's mail host: the auto-setup goes to the admin service and /dav/ to the DAV service; the webmail takes the rest.
+#TENANT     use_backend be_admin if tenant_mail setup_path setup_method
+#TENANT #DAV     use_backend be_dav if tenant_mail dav_path
 #TENANT     use_backend be_webmail if tenant_mail
     http-request deny deny_status 421 unless admin_host
     http-request deny deny_status 403 unless admin_net
