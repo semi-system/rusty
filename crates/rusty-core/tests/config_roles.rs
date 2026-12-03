@@ -47,6 +47,10 @@ name_servers = [\"ns1.example.org\"]
 hostmaster = \"hostmaster.example.org\"
 mail_host = \"mail.example.org\"
 "),
+    ("acme", "[acme]
+public_ips = [\"192.0.2.1\"]
+account_file = \"/var/lib/rusty-acme/account.json\"
+"),
 ];
 
 fn allowed(role: Role) -> &'static [&'static str] {
@@ -61,10 +65,11 @@ fn allowed(role: Role) -> &'static [&'static str] {
         Role::Webmail => &["hostname", "log_level", "log_format", "store", "limits", "metrics", "blob_dir", "blob_s3", "unsealing", "max_message_bytes", "tls", "valkey", "webmail"],
         Role::Dav => &["hostname", "log_level", "log_format", "store", "limits", "metrics", "tls", "valkey", "dav"],
         Role::Dns => &["hostname", "log_level", "log_format", "store", "limits", "metrics", "dns"],
+        Role::Acme => &["hostname", "log_level", "log_format", "store", "limits", "metrics", "sealing", "acme"],
     }
 }
 
-const ROLES: [Role; 9] = [Role::SmtpIn, Role::Submission, Role::Imap, Role::Outbound, Role::Gc, Role::Admin, Role::Webmail, Role::Dav, Role::Dns];
+const ROLES: [Role; 10] = [Role::SmtpIn, Role::Submission, Role::Imap, Role::Outbound, Role::Gc, Role::Admin, Role::Webmail, Role::Dav, Role::Dns, Role::Acme];
 
 /// A file with exactly the keys in `names` (top-level keys first, then the tables).
 fn file(names: &[&str]) -> String {
@@ -83,7 +88,7 @@ fn file(names: &[&str]) -> String {
 }
 
 fn needs_blob_dir(role: Role) -> bool {
-    !matches!(role, Role::Admin | Role::Dns | Role::Dav)
+    !matches!(role, Role::Admin | Role::Dns | Role::Dav | Role::Acme)
 }
 
 #[test]
@@ -172,7 +177,7 @@ fn an_admin_file_gets_no_usable_blob_directory() {
 #[test]
 fn role_names_are_stable() {
     let names: Vec<&str> = ROLES.iter().map(|r| r.name()).collect();
-    assert_eq!(names, ["smtp-in", "submission", "imap", "outbound", "gc", "admin", "webmail", "dav", "dns"]);
+    assert_eq!(names, ["smtp-in", "submission", "imap", "outbound", "gc", "admin", "webmail", "dav", "dns", "acme"]);
     for r in ROLES {
         assert_eq!(Role::from_name(r.name()), Some(r));
     }

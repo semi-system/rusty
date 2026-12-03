@@ -100,6 +100,13 @@ impl Service for AcmeRunner {
     }
 
     async fn run(self: Box<Self>, _ctx: Context, shutdown: CancellationToken) -> Result<()> {
+        (*self).run_until(shutdown).await
+    }
+}
+
+impl AcmeRunner {
+    /// The loop, for a process that runs only this.
+    pub async fn run_until(self, shutdown: CancellationToken) -> Result<()> {
         loop {
             let service = AcmeService { resolver: &*self.resolver, authority: &*self.authority, hosts: &*self.hosts };
             match service.pass(now()).await {

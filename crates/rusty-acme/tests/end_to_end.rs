@@ -63,9 +63,9 @@ async fn a_waiting_host_gets_a_certificate_that_is_stored_sealed_and_the_host_is
     assert_eq!((row.state.as_str(), row.cert_source.as_str(), row.acme_failures), ("ready", "acme", 0));
     assert!(row.cert_not_after.unwrap() > now + 86_400);
     // What was stored opens with the unsealing key, is the certificate of this name, and is what the services will read.
-    let sealed = store.repos().sealed.get(rusty_svc::HOST_CERT_KIND, rusty_svc::host_id(&host), rusty_svc::HOST_CERT_PURPOSE).await.unwrap().expect("sealed");
+    let sealed = store.repos().sealed.get(rusty_svc::HOST_CERT_KIND, rusty_svc::host_id(&host), rusty_svc::HOST_CERT_ACME_PURPOSE).await.unwrap().expect("sealed");
     let unsealer = rusty_seal::Unsealer::new(vec![unsealing]).unwrap();
-    let cert = rusty_svc::open_host_cert(&unsealer, &host, &sealed.sealed).expect("opens for its host");
+    let cert = rusty_svc::open_host_cert_by_id_for(&unsealer, rusty_svc::HOST_CERT_ACME_PURPOSE, rusty_svc::host_id(&host), &sealed.sealed).expect("opens for its host");
     rusty_svc::check_host_cert(&host, &cert.cert_pem, &cert.key_pem, now + 300).expect("a certificate for the name that matches its key");
     assert!(responder.is_empty(), "no answer stays published");
     // A certificate that is far from its end is left alone.

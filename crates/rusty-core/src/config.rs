@@ -13,6 +13,7 @@ use crate::{Error, Result};
 
 pub use crate::config_role::{Role, UNUSED_BLOB_DIR};
 pub use crate::config_admin::{valid_origin, AdminConfig};
+pub use crate::config_acme::AcmeConfig;
 pub use crate::config_dav::DavConfig;
 pub use crate::config_webmail::WebmailConfig;
 pub use crate::config_dns::DnsConfig;
@@ -131,6 +132,9 @@ pub struct StartupConfig {
     /// `[dav]`: the calendar and contacts service (listen address, the edge it trusts); the dav role only.
     #[serde(default)]
     pub dav: Option<DavConfig>,
+    /// `[acme]`: the certificate service of the host names; the acme role only.
+    #[serde(default)]
+    pub acme: Option<AcmeConfig>,
     /// `[dns]`: the authoritative name server; the dns role only.
     #[serde(default)]
     pub dns: Option<DnsConfig>,
@@ -263,6 +267,9 @@ impl StartupConfig {
         }
         if let Some(d) = &self.dav {
             d.validate()?;
+        }
+        if let Some(a) = &self.acme {
+            a.validate()?;
         }
         if let Some(d) = &self.dns {
             d.validate()?;
@@ -449,6 +456,7 @@ impl StartupConfig {
             webmail: None,
             dav: None,
             dns: None,
+            acme: None,
         }
     }
 }

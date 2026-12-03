@@ -11,6 +11,8 @@ use crate::sni::HostCert;
 /// The owner kind and the purpose of the seal (and of the database row).
 pub const HOST_CERT_KIND: &str = "hostcert";
 pub const HOST_CERT_PURPOSE: &str = "tls-cert-and-key";
+/// The purpose of a certificate the `acme` service ordered: a row of its own, so that ordering never writes over a certificate a person uploaded.
+pub const HOST_CERT_ACME_PURPOSE: &str = "tls-acme";
 
 #[derive(Serialize, Deserialize)]
 struct Plain {
@@ -37,9 +39,14 @@ pub fn host_id(host: &str) -> i64 {
 
 /// Seal the certificate and key of `host`.
 pub fn seal_host_cert(sealing: &rusty_seal::SealingKey, host: &str, cert_pem: &str, key_pem: &str) -> Result<Vec<u8>> {
+    seal_host_cert_for(sealing, HOST_CERT_PURPOSE, host, cert_pem, key_pem)
+}
+
+/// [`seal_host_cert`] under a purpose ([`HOST_CERT_PURPOSE`] or [`HOST_CERT_ACME_PURPOSE`]).
+pub fn seal_host_cert_for(sealing: &rusty_seal::SealingKey, purpose: &str, host: &str, cert_pem: &str, key_pem: &str) -> Result<Vec<u8>> {
     let host = clean_host(host)?;
     let plain = serde_json::to_vec(&Plain { host: host.clone(), cert_pem: cert_pem.to_owned(), key_pem: key_pem.to_owned() }).map_err(|_| Error::Invalid("certificate".into()))?;
-    sealing.seal(&rusty_seal::Context::new(HOST_CERT_KIND, host_id(&host), HOST_CERT_PURPOSE)?, &plain)
+    sealing.seal(&rusty_seal::Context::new(HOST_CERT_KIND, host_id(&host), purpose)?, &plain)
 }
 
 /// Open what [`seal_host_cert`] made for `host`; `None` when it does not open (another key, another name, changed) or names another host inside.
@@ -52,8 +59,13 @@ pub fn open_host_cert(unsealer: &rusty_seal::Unsealer, host: &str, sealed: &[u8]
 
 /// Open a blob whose host is not known (a database row has only the id): the plain text names the host and its id must be the one the blob was sealed under.
 pub fn open_host_cert_by_id(unsealer: &rusty_seal::Unsealer, id: i64, sealed: &[u8]) -> Option<HostCert> {
+    open_host_cert_by_id_for(unsealer, HOST_CERT_PURPOSE, id, sealed)
+}
+
+/// [`open_host_cert_by_id`] under a purpose.
+pub fn open_host_cert_by_id_for(unsealer: &rusty_seal::Unsealer, purpose: &str, id: i64, sealed: &[u8]) -> Option<HostCert> {
     // The seal is bound to the id, so the host cannot be guessed from the blob: try it with the id and read the name from inside.
-    let plain = unsealer.unseal(&rusty_seal::Context::new(HOST_CERT_KIND, id, HOST_CERT_PURPOSE).ok()?, sealed).ok()?;
+    let plain = unsealer.unseal(&rusty_seal::Context::new(HOST_CERT_KIND, id, purpose).ok()?, sealed).ok()?;
     let p: Plain = serde_json::from_slice(&plain).ok()?;
     let host = clean_host(&p.host).ok()?;
     (host_id(&host) == id).then(|| HostCert { host, cert_pem: p.cert_pem.into_bytes(), key_pem: p.key_pem.into_bytes() })

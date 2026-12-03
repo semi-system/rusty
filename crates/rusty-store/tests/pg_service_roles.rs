@@ -9,7 +9,7 @@ use common::pg::{pg_admin_url, PgTestDb};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
 
-const SERVICES: [&str; 8] = ["rusty_smtp_in", "rusty_submission", "rusty_imap", "rusty_outbound", "rusty_gc", "rusty_webmail", "rusty_dav", "rusty_dns"];
+const SERVICES: [&str; 9] = ["rusty_smtp_in", "rusty_submission", "rusty_imap", "rusty_outbound", "rusty_gc", "rusty_webmail", "rusty_dav", "rusty_dns", "rusty_acme"];
 
 async fn admin_pool(db: &PgTestDb) -> PgPool {
     PgPoolOptions::new().max_connections(2).connect(db.admin_db_url()).await.unwrap()
@@ -61,6 +61,10 @@ async fn no_service_role_has_ddl_truncate_trigger_or_a_write_on_what_only_the_mi
         // The address registry and the migration history are written by the definer triggers and the migrator only; the settings of the tenants and the secrets by the admin web.
         for t in ["address_owners", "_sqlx_migrations", "sealed_secrets", "admin_grants", "plans", "domain_dns_config"] {
             for p in ["INSERT", "UPDATE", "DELETE"] {
+                // One exception: the certificate service keeps the certificates it ordered; a trigger (migration 0065) holds it to rows of its own kind and purpose, and it deletes nothing.
+                if role == "rusty_acme" && t == "sealed_secrets" && p != "DELETE" {
+                    continue;
+                }
                 assert!(!table_priv(&admin, role, t, p).await, "{role} can {p} {t}");
             }
         }
@@ -77,8 +81,8 @@ async fn only_the_services_that_check_a_password_can_read_the_hashes() {
         assert_eq!(column_priv(&admin, role, "accounts", "password_hash", "SELECT").await, may, "{role} and accounts.password_hash");
         assert!(!column_priv(&admin, role, "accounts", "password_hash", "UPDATE").await, "{role} can change a password hash");
         // `password_set` is what the others read to know that an account has a password.
-        // The name server reads no account at all.
-        assert_eq!(column_priv(&admin, role, "accounts", "password_set", "SELECT").await, role != "rusty_dns", "{role} and accounts.password_set");
+        // The name server and the certificate service read no account at all.
+        assert_eq!(column_priv(&admin, role, "accounts", "password_set", "SELECT").await, role != "rusty_dns" && role != "rusty_acme", "{role} and accounts.password_set");
     }
     let smtp_in = pool_as(&db, "rusty_smtp_in").await;
     denied(&smtp_in, "SELECT password_hash FROM accounts").await;

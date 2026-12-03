@@ -141,3 +141,38 @@ async fn the_certificate_service_keeps_its_failures_and_its_last_attempt_per_nam
     assert!(!hosts.record_acme("nobody.test", 1, None).await.unwrap());
     assert!(hosts.record_acme("mail.one.test", -1, None).await.is_err(), "the table refuses a negative count");
 }
+
+#[tokio::test]
+async fn the_certificate_service_writes_only_its_own_certificates_reads_no_secret_and_never_replaces_an_uploaded_one() {
+    let Some(url) = pg_admin_url() else { return };
+    let db = PgTestDb::create_with_roles(&url).await;
+    let operator = Store::open(StoreConfig::postgres(db.role_url("rusty_app"))).await.unwrap();
+    let one = operator.repos().directory.create_domain("one.test").await.unwrap();
+    operator.repos().hosts.set(one, "mail", "mail.one.test", None).await.unwrap();
+    operator.repos().sealed.put("domain", one.0, "dkim-key", "0123456789abcdef", &[1u8; 40], None).await.unwrap();
+    operator.repos().sealed.put("hostcert", 7, "tls-cert-and-key", "0123456789abcdef", &[2u8; 40], None).await.unwrap();
+
+    let acme = Store::open(StoreConfig::postgres(db.role_url("rusty_acme"))).await.unwrap();
+    let sealed = acme.repos().sealed.clone();
+    // Its own certificate: written, replaced.
+    sealed.put("hostcert", 7, "tls-acme", "0123456789abcdef", &[3u8; 40], None).await.unwrap();
+    sealed.put("hostcert", 7, "tls-acme", "0123456789abcdef", &[4u8; 40], None).await.unwrap();
+    // Anything else is refused: an uploaded certificate, a DKIM key, a purpose of another kind. And no ciphertext can be read.
+    for (kind, id, purpose) in [("hostcert", 7, "tls-cert-and-key"), ("domain", one.0, "dkim-key"), ("domain", one.0, "tls-acme"), ("hostcert", 9, "other")] {
+        assert!(sealed.put(kind, id, purpose, "0123456789abcdef", &[9u8; 40], None).await.is_err(), "{kind} {purpose}");
+    }
+    assert!(sealed.get("hostcert", 7, "tls-acme").await.is_err(), "no ciphertext");
+    assert!(sealed.get("domain", one.0, "dkim-key").await.is_err());
+    assert_eq!(operator.repos().sealed.get("domain", one.0, "dkim-key").await.unwrap().unwrap().sealed, vec![1u8; 40]);
+    assert_eq!(operator.repos().sealed.get("hostcert", 7, "tls-cert-and-key").await.unwrap().unwrap().sealed, vec![2u8; 40]);
+
+    // The hosts: it records where a certificate stands, but cannot rename or remove a host, nor mark an uploaded certificate as its own.
+    let hosts = acme.repos().hosts.clone();
+    assert!(hosts.record_acme("mail.one.test", 1, Some(5)).await.unwrap());
+    assert!(hosts.set_certificate("mail.one.test", "acme", Some(100), None).await.unwrap());
+    operator.repos().hosts.set_certificate("mail.one.test", "uploaded", Some(200), None).await.unwrap();
+    assert!(!hosts.set_certificate("mail.one.test", "acme", Some(300), None).await.unwrap(), "an uploaded certificate stays the host's");
+    assert_eq!(operator.repos().hosts.by_host("mail.one.test").await.unwrap().unwrap().cert_source, "uploaded");
+    assert!(hosts.set(one, "admin", "admin.one.test", None).await.is_err());
+    assert!(hosts.remove(one, "mail").await.is_err());
+}
