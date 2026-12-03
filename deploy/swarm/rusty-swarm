@@ -502,6 +502,7 @@ case "${1:-}:${2:-}" in
   restore:*) shift; cmd_restore "$@" ;;
   upgrade:*) shift; cmd_upgrade "$@" ;;
   certs:sync) cmd_certs_sync ;;
+  certs:stack) gen_certs_stack ;;  # the one-shot job `certs sync` runs for the host certificates
   prune:*) read_names || true; cmd_prune ;;
   certs:install-timer) cmd_certs_install_timer ;;
   edge:status) cmd_edge_status ;;

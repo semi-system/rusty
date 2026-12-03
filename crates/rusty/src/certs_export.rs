@@ -19,7 +19,8 @@ pub(crate) fn write_dir(dir: &Path, certs: &[HostCert]) -> Result<usize> {
             return Err(Error::Invalid("a stored certificate names something that is not a host".into()));
         }
         let name = format!("{}.pem", c.host);
-        let aside = dir.join(format!("{name}.new"));
+        // A name that starts with a dot is not loaded by the edge, should it be left behind.
+        let aside = dir.join(format!(".{name}.new"));
         let _ = std::fs::remove_file(&aside);
         let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&aside).map_err(io)?;
         f.write_all(&c.cert_pem).and_then(|()| if c.cert_pem.ends_with(b"\n") { Ok(()) } else { f.write_all(b"\n") }).and_then(|()| f.write_all(&c.key_pem)).and_then(|()| f.sync_all()).map_err(io)?;
