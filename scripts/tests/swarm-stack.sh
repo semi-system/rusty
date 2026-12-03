@@ -391,6 +391,29 @@ grep -q 'server-template dav 1-4 tasks.dav:8091 .* send-proxy-v2' "$dh" || fail 
 ! grep -q '^#DAV\|@DAV' "$dh" || fail "dav: a marker is left in haproxy.cfg"
 ! grep -q 'dav' "$tmp/state-external/stack/etc/haproxy.cfg" || fail "a stack without DAV=1 has a DAV route"
 ! grep -qx '  dav:' "$tmp/external.stack.yaml" || fail "a stack without DAV=1 has a DAV service"
+# The certificate service of the host names, ACME_HOSTS=1: its own role, the public sealing key only, a volume for its account, and the challenges of other hosts at the edge.
+scenario acmehosts "$EXT"$'
+ACME_HOSTS=1
+TLS_MODE=acme
+CONTACT=ops@example.org' "edge smtp-in admin acme" "certd"
+ac="$tmp/state-acmehosts/stack/etc/acme.toml"; ah="$tmp/state-acmehosts/stack/etc/haproxy.cfg"
+grep -q 'url = "postgres://rusty_acme@' "$ac" && grep -q '^public_key = "rusty-seal-v1:' "$ac" && grep -q '^account_file = "/var/lib/rusty-acme/account.json"' "$ac" || fail "acmehosts: its configuration is not the service's own"
+! grep -qE 'unsealing|unseal_key|blob_dir|blob_s3|\[valkey\]' "$ac" || fail "acmehosts: it was handed the private key or a store"
+asvc="$(awk '/^  acme:$/{f=1;next} /^  [a-z]/{f=0} f' "$tmp/acmehosts.stack.yaml")"
+printf '%s
+' "$asvc" | grep -q 'pg_acme' && printf '%s
+' "$asvc" | grep -q 'acmedata:/var/lib/rusty-acme' && printf '%s
+' "$asvc" | grep -q 'replicas: 1$' || fail "acmehosts: role password, account volume or single task missing"
+! printf '%s
+' "$asvc" | grep -qE 's3_access|s3_secret|unseal_key' || fail "acmehosts: the service mounts a secret it has no use for"
+grep -q 'use_backend be_acme if { path_beg /.well-known/acme-challenge/ }' "$ah" && grep -q 'server-template acme 1-1 tasks.acme:8089' "$ah" || fail "acmehosts: the edge does not send the challenges to it"
+grep -q 'map(virt@acme)]" if { path_beg /.well-known/acme-challenge/ } { hdr(host),lower,field(1,:) -m str mail.' "$ah" || fail "acmehosts: the edge answers the challenges of every host itself"
+! grep -qE '#HOSTS|@PLATFORM|@CHALLENGE' "$ah" || fail "acmehosts: a marker is left in haproxy.cfg"
+! grep -qE 'be_acme|@PLATFORM|@CHALLENGE'"$tmp/state-external/stack/etc/haproxy.cfg" || fail "a stack without ACME_HOSTS=1 routes challenges"
+echo "  ok    the certificate service of the host names (ACME_HOSTS=1)"
+scenario acmehostsself "$EXT"$'\nACME_HOSTS=1\nTLS_MODE=self' "edge acme" ""
+haproxy_check acmehostsself
+
 # With VALKEY=1 the sign-in counters of the DAV service are shared: its own key-value user and password, the kv network, a [valkey] block, and replicas like the other services.
 scenario davkv "$EXT"$'\nDAV=1\nVALKEY=1\nREPLICAS_DEFAULT=2' "edge smtp-in admin dav valkey" "db s3"
 kvs="$(awk '/^  dav:$/{f=1;next} /^  [a-z]/{f=0} f' "$tmp/davkv.stack.yaml")"

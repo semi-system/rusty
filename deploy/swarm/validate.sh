@@ -16,6 +16,8 @@ check_inputs() {
   valid_host "$MAIL_HOST" || die "MAIL_HOST is not a host name"
   valid_host "$ADMIN_HOST" || die "ADMIN_HOST is not a host name"
   case "$DAV" in 0|1) ;; *) die "DAV is 0 or 1" ;; esac
+  case "$ACME_HOSTS" in 0|1) ;; *) die "ACME_HOSTS is 0 or 1" ;; esac
+  [ "$ACME_HOSTS" = 0 ] || [ "$EDGE" = haproxy ] || die "ACME_HOSTS=1 needs EDGE=haproxy (the Prost edge does not route the challenges yet)"
   case "$DNS_CHECK" in auto|0|1) ;; *) die "DNS_CHECK is auto, 0 or 1" ;; esac
   # The webmail is on the mail host (WEBMAIL_HOST=MAIL_HOST: one name for IMAP, SMTP, webmail, CalDAV and the auto-setup) or on a host name of its own; never on the admin host.
   if [ -n "$WEBMAIL_HOST" ]; then

@@ -114,7 +114,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,id=cargo-registry \
     export "CARGO_TARGET_${tu}_LINKER=/usr/local/bin/zigld" "CC_${tl}=/usr/local/bin/zigcc" "AR_${tl}=/usr/local/bin/zigar" \
            "CFLAGS_${tl}=-O2" "RUSTFLAGS=-C target-feature=+crt-static --remap-path-prefix=/src=/build --remap-path-prefix=/usr/local/cargo=/cargo"; \
     if [ "$DEV_CERT" = 1 ]; then feat=""; else feat="--no-default-features"; fi; \
-    RUSTY_ADMIN_WEB_REQUIRED=1 RUSTY_WEBMAIL_WEB_REQUIRED=1 cargo build --release --locked --target "$triple" -p rusty $feat -p rusty-admin -p rusty-webmail -p rusty-davd -p rusty-dns --target-dir /out; \
+    RUSTY_ADMIN_WEB_REQUIRED=1 RUSTY_WEBMAIL_WEB_REQUIRED=1 cargo build --release --locked --target "$triple" -p rusty $feat -p rusty-admin -p rusty-webmail -p rusty-davd -p rusty-dns -p rusty-acmed --target-dir /out; \
     install -D "/out/$triple/release/rusty" /rootfs/usr/local/bin/rusty; \
     ln -s rusty /rootfs/usr/local/bin/rustyd; ln -s rusty /rootfs/usr/local/bin/rustyctl; \
     mkdir -p /rootfs/var/lib/rusty /rootfs/etc/rusty; \
@@ -127,11 +127,13 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,id=cargo-registry \
     mkdir -p /rootfs-dav/etc/rusty; chmod 0755 /rootfs-dav/etc/rusty; \
     install -D "/out/$triple/release/rusty-dns" /rootfs-dns/usr/local/bin/rusty-dns; \
     mkdir -p /rootfs-dns/etc/rusty; chmod 0755 /rootfs-dns/etc/rusty; \
+    install -D "/out/$triple/release/rusty-acme" /rootfs-acme/usr/local/bin/rusty-acme; \
+    mkdir -p /rootfs-acme/etc/rusty /rootfs-acme/var/lib/rusty-acme; chmod 0755 /rootfs-acme/etc/rusty; chmod 0700 /rootfs-acme/var/lib/rusty-acme; \
     for svc in smtp-in submission imap outbound gc; do \
       install -D "/out/$triple/release/rusty-$svc" "/rootfs-$svc/usr/local/bin/rusty-$svc"; \
       mkdir -p "/rootfs-$svc/etc/rusty"; chmod 0755 "/rootfs-$svc/etc/rusty"; \
     done; \
-    find /rootfs /rootfs-admin /rootfs-webmail /rootfs-dav /rootfs-dns /rootfs-smtp-in /rootfs-submission /rootfs-imap /rootfs-outbound /rootfs-gc -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+    find /rootfs /rootfs-admin /rootfs-webmail /rootfs-dav /rootfs-acme /rootfs-dns /rootfs-smtp-in /rootfs-submission /rootfs-imap /rootfs-outbound /rootfs-gc -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 
 # ---- release artefact stage ------------------------------------------------------------------
 # `docker buildx build --target binary --output type=local,dest=out .` exports just the binary
@@ -241,6 +243,40 @@ HEALTHCHECK --interval=30s --timeout=8s --start-period=20s --retries=3 \
     CMD ["/usr/local/bin/rusty-dav", "healthcheck", "--config", "/etc/rusty/dav.toml"]
 ENTRYPOINT ["/usr/local/bin/rusty-dav"]
 CMD ["--config", "/etc/rusty/dav.toml"]
+
+# ---- certificate service image (docker build --target acme) ------------------------------------
+# One service, one image: orders and renews the certificates of the host names (docs/design-tenant-hosts.md, section 5). It holds the public sealing key only, and the account key it made for itself
+# in /var/lib/rusty-acme (a volume). Not the default target: the last stage below is.
+FROM ghcr.io/semi-system/baseless-static@sha256:f002cb52d5a06cb1ba8e66a28cba6d7b2d68d43d72c907b6fc88f9039744aa83 AS acme
+
+ARG VERSION=dev
+ARG REVISION=unknown
+ARG SOURCE_URL=
+ARG CREATED=
+
+LABEL org.opencontainers.image.title="rusty-acme" \
+      org.opencontainers.image.description="Rusty certificate service (ACME HTTP-01) as one static binary" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.version="$VERSION" \
+      org.opencontainers.image.revision="$REVISION" \
+      org.opencontainers.image.source="$SOURCE_URL" \
+      org.opencontainers.image.created="$CREATED" \
+      org.opencontainers.image.base.name="ghcr.io/semi-system/baseless-static"
+
+COPY --from=build --chown=65532:65532 /rootfs-acme/etc/rusty /etc/rusty
+COPY --from=build --chown=65532:65532 /rootfs-acme/var/lib/rusty-acme /var/lib/rusty-acme
+COPY --from=build /rootfs-acme/usr/local/bin/ /usr/local/bin/
+
+USER 65532:65532
+WORKDIR /etc/rusty
+VOLUME ["/etc/rusty", "/var/lib/rusty-acme"]
+EXPOSE 8089/tcp
+STOPSIGNAL SIGTERM
+# Exec form, no shell: `rusty-acme healthcheck` asks the service's own listener (404 for a challenge it never published means up).
+HEALTHCHECK --interval=30s --timeout=8s --start-period=20s --retries=3 \
+    CMD ["/usr/local/bin/rusty-acme", "healthcheck", "--config", "/etc/rusty/acme.toml"]
+ENTRYPOINT ["/usr/local/bin/rusty-acme"]
+CMD ["--config", "/etc/rusty/acme.toml"]
 
 # ---- name server image (docker build --target dns) ---------------------------------------------
 # One service, one image: the authoritative name server for the hosted domains (docs/design-authoritative-dns.md), one static binary. It is the most exposed service and the least trusting one: its database role reads
