@@ -73,14 +73,11 @@ fn xml(host: &str, domain: &str, pop3: bool) -> String {
 }
 
 async fn config(app: &AdminApp, req: Request) -> Response {
-    let Some(mail) = app.services.as_ref().and_then(|s| s.mail.as_ref()) else {
+    let asked = domain_of(req.query.as_deref());
+    let Some(host) = crate::autodiscover::host_for(app, asked.as_deref()).await else {
         return Response::error(404, "not_found");
     };
-    let host = mail.host.to_ascii_lowercase();
-    if !domain_ok(&host) {
-        return Response::error(404, "not_found");
-    }
-    let domain = domain_of(req.query.as_deref()).unwrap_or_else(|| host.clone());
+    let domain = asked.unwrap_or_else(|| host.clone());
     Response::new(200)
         .with_header("content-type", "application/xml; charset=utf-8")
         .with_header("cache-control", "public, max-age=300")
