@@ -90,7 +90,7 @@ pub enum Command {
     BlobsInit,
     /// `blobs verify`: check that every blob the database references exists in the blob store (after a restore); exit 1 when one is missing.
     BlobsVerify,
-    /// `certs export DIR [LISTS]`: write the certificate and key of every host name that has one as DIR/<host>.pem, for the edge; with LISTS, the mail hosts of the domains as LISTS/mail-hosts.lst. Needs `[unsealing]`.
+    /// `certs export DIR [LISTS]`: write the certificate and key of every host name that has one as DIR/<host>.pem, for the edge; with LISTS, the hosts of the domains as LISTS/mail-hosts.lst and admin-hosts.lst. Needs `[unsealing]`.
     CertsExport { dir: PathBuf, lists: Option<PathBuf> },
     /// `admin grant`: let an account use the admin web (every domain, or the one named).
     AdminGrant { addr: String, domain: Option<String> },
@@ -177,7 +177,7 @@ pub const USAGE: &str = "usage: rustyctl [--config FILE | --dev [--data-dir DIR]
   admin revoke <addr> | list
   blobs init                                 make the blob directory (0700, with its marker) once, before the first start (with [blob_s3]: the bucket) (no database needed)
   blobs verify                               check that every blob the database references exists in the blob store (use after a restore; exit 1 if one is missing)
-  certs export DIR [LISTS]                   write each host name's certificate and key as DIR/<host>.pem (0600) and, with LISTS, the mail hosts as LISTS/mail-hosts.lst, for the edge; needs [unsealing]
+  certs export DIR [LISTS]                   write each host name's certificate and key as DIR/<host>.pem (0600) and, with LISTS, the host lists, for the edge; needs [unsealing]
   relay check                                log in to the configured relay (resolve, TLS, AUTH) without sending mail
   seal keygen <file>                         make the key that opens sealed secrets (private half to <file>, 0600), print the public half
   seal show <file>                           print the public half and the id of the key in <file>

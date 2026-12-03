@@ -99,8 +99,8 @@ prost_cert_paths() { # -> MAIL_CERT MAIL_KEY ADMIN_CERT ADMIN_KEY WEBMAIL_CERT W
   fi
 }
 
-# `"203.0.113.5/32", "198.51.100.0/24"` from the blank-separated ADMIN_ALLOW (each one was checked).
-prost_allow_toml() { local c out=""; for c in $ADMIN_ALLOW; do out="${out:+$out, }\"$c\""; done; printf '%s' "$out"; }
+# `"203.0.113.5/32", "198.51.100.0/24"` from the blank-separated ADMIN_ALLOW (each one was checked); everyone when it is empty.
+prost_allow_toml() { local c out=""; for c in $(admin_nets); do out="${out:+$out, }\"$c\""; done; printf '%s' "$out"; }
 
 # The routes of the mail host on 443: only what the mail clients' auto-setup asks for (the admin service answers them without a session).
 prost_setup_routes() {

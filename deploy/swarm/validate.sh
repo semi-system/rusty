@@ -40,9 +40,9 @@ check_inputs() {
     n=0
   fi
   for c in $ADMIN_ALLOW; do
-    n=$((n + 1)); valid_cidr "$c" || die "ADMIN_ALLOW: '$c' is not an IPv4 address or block (and /0 would open the admin web to everyone)"
+    n=$((n + 1)); valid_cidr "$c" || die "ADMIN_ALLOW: '$c' is not an IPv4 address or block (to let everyone in, leave ADMIN_ALLOW empty)"
   done
-  [ "$n" -ge 1 ] && [ "$n" -le 16 ] || die "ADMIN_ALLOW names one to sixteen addresses or blocks"
+  [ "$n" -le 16 ] || die "ADMIN_ALLOW names at most sixteen addresses or blocks (empty: everyone)"
   [[ "$S3_ENDPOINT" =~ ^https?://[A-Za-z0-9._:-]+$ ]] || die "S3_ENDPOINT is http(s)://host[:port], nothing more"
   [[ "$S3_REGION" =~ ^[a-z0-9-]{2,32}$ ]] || die "S3_REGION is lower case letters, digits and -"
   [[ "$S3_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{2,62}$ ]] || die "S3_BUCKET is a bucket name (lower case letters, digits, . and -)"
