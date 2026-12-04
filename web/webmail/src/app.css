@@ -954,3 +954,63 @@ input[type='radio'] {
   color: var(--ink);
   font-size: 1rem;
 }
+
+/* Recipients as chips on the line of the field, the typing after them. */
+.compose .chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0;
+  border-bottom: 1px solid var(--line);
+  cursor: text;
+}
+.compose .chips .label {
+  min-width: 4.4rem;
+  color: var(--muted);
+}
+.compose .chips input {
+  flex: 1;
+  min-width: 9rem;
+  width: auto;
+  border: 0;
+  background: transparent;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0 0.2rem;
+  background: var(--panel);
+}
+.chip .initial {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.chip .address {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chip button {
+  border: 0;
+  background: none;
+  border-radius: 50%;
+  padding: 0.1rem 0.4rem;
+  color: var(--muted);
+}
+.chip.bad {
+  border-color: var(--danger);
+  color: var(--danger);
+}
