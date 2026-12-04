@@ -306,9 +306,10 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
           </span>
           <span class="address">{props.address}</span>
         </span>
-        <button type="button" class="out" aria-label={t('theme.dark')} title={t('theme.dark')} aria-pressed={dark()} onClick={toggleTheme}>
-          <Icon name={dark() ? 'sun' : 'moon'} />
-        </button>
+        <span class="theme" title={t('theme.dark')}>
+          <Icon name="moon" />
+          <button type="button" role="switch" class="switch" aria-label={t('theme.dark')} aria-checked={dark()} onClick={toggleTheme} />
+        </span>
         <button type="button" class="out" onClick={props.onSignOut}>
           {t('signout')}
         </button>

@@ -83,8 +83,9 @@ function api(over: Partial<Api> = {}): Api {
 describe('the webmail page', () => {
   it('switches between light and dark and remembers the choice', async () => {
     render(() => <App api={api({ me: vi.fn().mockResolvedValue({ address: 'alice@one.test', csrf: 'tok' }) })} />);
-    const button = await screen.findByRole('button', { name: en['theme.dark'] });
+    const button = await screen.findByRole('switch', { name: en['theme.dark'] });
     fireEvent.click(button);
+    expect(button.getAttribute('aria-checked')).toBe('true');
     expect(document.documentElement.dataset['theme']).toBe('dark');
     expect(localStorage.getItem('theme')).toBe('dark');
     fireEvent.click(button);
