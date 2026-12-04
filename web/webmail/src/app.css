@@ -522,3 +522,41 @@ dd {
 .compose .toolbar .spacer {
   flex: 1;
 }
+.compose.dropping {
+  outline: 2px dashed var(--accent);
+}
+.compose .files {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.compose .files li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0 0 0 0.75rem;
+  max-width: 100%;
+}
+.compose .files .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compose .attach {
+  margin: 0;
+  cursor: pointer;
+}
+.compose .attach input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.compose .attach:focus-within {
+  outline: 2px solid var(--focus);
+}

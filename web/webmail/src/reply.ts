@@ -1,6 +1,7 @@
 /** What the composer starts with when a message is answered or passed on. */
 import { addressesOf, type Message } from './api';
 import type { Start } from './Compose';
+import { filesOf } from './files';
 import { t } from './i18n';
 
 const prefixed = (subject: string, prefix: string): string => (subject.toLowerCase().startsWith(prefix.trim().toLowerCase()) ? subject : prefix + subject);
@@ -38,13 +39,13 @@ export function replyStart(m: Message, me: string, signature: string, all: boole
   };
 }
 
-/** `m` passed on: its heading lines and its text under what the person writes. The attachments do not go along yet, and the composer says so. */
+/** `m` passed on: its heading lines and its text under what the person writes, with its attachments. */
 export function forwardStart(m: Message, signature: string): Start {
   const head = [t('compose.forwarded'), `${t('message.from')}: ${m.from}`, `${t('message.to')}: ${m.to}`, ...(m.cc === '' ? [] : [`${t('message.cc')}: ${m.cc}`]), `${t('compose.subject')}: ${m.subject}`];
   return {
     to: '',
     subject: prefixed(m.subject, t('compose.forwardPrefix')),
     text: `\n\n${signature}\n${head.join('\n')}\n\n${m.text}\n`,
-    ...(m.attachments.length > 0 ? { warning: t('compose.noAttachments') } : {}),
+    ...(m.attachments.length > 0 ? { files: filesOf(m.id, m.attachments) } : {}),
   };
 }

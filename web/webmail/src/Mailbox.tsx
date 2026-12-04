@@ -1,6 +1,7 @@
 import { createEffect, createResource, createSignal, For, Show, type Component } from 'solid-js';
 import type { Api, Folder, Item, Message } from './api';
 import { Compose, type Start } from './Compose';
+import { filesOf } from './files';
 import { forwardStart, replyStart } from './reply';
 import { errorText } from './errors';
 import { size, when } from './format';
@@ -121,7 +122,7 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
   const edit = () => {
     const m = opened();
     if (m === null) return;
-    setComposing({ to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, text: m.text, draftId: m.id });
+    setComposing({ to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, text: m.text, draftId: m.id, files: filesOf(m.id, m.attachments) });
   };
   const inDrafts = () => (folders() ?? []).some((f) => f.role === 'drafts' && f.id === opened()?.folder);
   const trash = () => (folders() ?? []).find((f) => f.role === 'trash');

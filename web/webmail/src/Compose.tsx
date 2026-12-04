@@ -1,5 +1,7 @@
 import { createEffect, createSignal, For, onCleanup, Show, type Component } from 'solid-js';
 import { addressesOf, type Api, type Contact } from './api';
+import { MAX_FILE_BYTES, MAX_FILES, readFile, type Draftfile } from './files';
+import { size } from './format';
 import { errorText } from './errors';
 import { t } from './i18n';
 
@@ -11,8 +13,8 @@ export interface Start {
   cc?: string;
   bcc?: string;
   inReplyTo?: string;
-  /** Said above the form (what the message does not carry). */
-  warning?: string;
+  /** The files the message starts with. */
+  files?: Draftfile[];
   /** The draft being edited, if any. */
   draftId?: number;
 }
@@ -87,6 +89,8 @@ const AddressField: Component<{ api: Api; name: string; label: string; value: st
 
 /** How long after the last change the draft is saved by itself. */
 const AUTOSAVE_MS = 3000;
+// shortcut: every save writes the whole message again on the server, files included, so with files it waits longer; a draft store of parts would be the way if that is still too much.
+const AUTOSAVE_FILES_MS = 30000;
 
 export const Compose: Component<{ api: Api; from: string; start: Start; onClose: () => void; onSent: () => void }> = (props) => {
   const [to, setTo] = createSignal(props.start.to);
@@ -99,7 +103,9 @@ export const Compose: Component<{ api: Api; from: string; start: Start; onClose:
   const [error, setError] = createSignal('');
   const [draftId, setDraftId] = createSignal<number | undefined>(props.start.draftId);
   const [saved, setSaved] = createSignal(false);
-  const fields = () => ({
+  const [files, setFiles] = createSignal<Draftfile[]>(props.start.files ?? []);
+  const [over, setOver] = createSignal(false);
+  const written = () => ({
     to: addressesOf(to()),
     cc: addressesOf(cc()),
     bcc: addressesOf(bcc()),
@@ -107,8 +113,12 @@ export const Compose: Component<{ api: Api; from: string; start: Start; onClose:
     text: text(),
     ...(props.start.inReplyTo ? { in_reply_to: props.start.inReplyTo } : {}),
   });
+  /** The message as the server takes it. */
+  const fields = (list: Draftfile[] = files()) => ({ ...written(), ...(list.length === 0 ? {} : { attachments: list.map((f) => f.ref) }) });
+  /** What tells whether the form changed: the files by their keys, so that a file the server now keeps is the same file. */
+  const mark = () => JSON.stringify([written(), files().map((f) => f.key)]);
   // What the form held when it was opened or last saved: only something else is worth saving.
-  const opened = JSON.stringify(fields());
+  const opened = mark();
   let kept = opened;
   let timer: ReturnType<typeof setTimeout> | undefined;
   // Saves run one after the other, so each one replaces the draft the one before it made.
@@ -116,25 +126,52 @@ export const Compose: Component<{ api: Api; from: string; start: Start; onClose:
   const keep = (): Promise<void> => {
     clearTimeout(timer);
     const run = saving.then(async () => {
-      const now = fields();
-      const text = JSON.stringify(now);
-      const made = await props.api.saveDraft(now, draftId());
+      const list = files();
+      const now = mark();
+      const made = await props.api.saveDraft(fields(list), draftId());
       setDraftId(made.id);
-      kept = text;
+      // The new draft has the files, in the order sent: they are named from it from now on (the draft they came from is gone).
+      const place = new Map(list.map((f, part) => [f.key, part]));
+      setFiles((all) =>
+        all.map((f) => {
+          const part = place.get(f.key);
+          return part === undefined ? f : { ...f, ref: { message: made.id, part } };
+        }),
+      );
+      kept = now;
       setSaved(true);
     });
     saving = run.catch(() => undefined);
     return run;
   };
   createEffect(() => {
-    const current = JSON.stringify(fields());
+    const current = mark();
     clearTimeout(timer);
     if (current === kept) return;
     setSaved(false);
     // A save that fails here (an address half typed) says nothing: the next change tries again, and Save and Close report it.
-    timer = setTimeout(() => void keep().catch(() => undefined), AUTOSAVE_MS);
+    timer = setTimeout(() => void keep().catch(() => undefined), files().length > 0 ? AUTOSAVE_FILES_MS : AUTOSAVE_MS);
   });
   onCleanup(() => clearTimeout(timer));
+
+  /** Adds the files picked or dropped, as many as the limits allow. */
+  const attach = async (picked: FileList | null | undefined) => {
+    setError('');
+    for (const file of Array.from(picked ?? [])) {
+      const total = files().reduce((n, f) => n + f.size, 0) + file.size;
+      if (files().length >= MAX_FILES || total > MAX_FILE_BYTES) {
+        setError(t('compose.filesTooLarge', { size: size(MAX_FILE_BYTES), count: String(MAX_FILES) }));
+        return;
+      }
+      try {
+        const read = await readFile(file);
+        setFiles((all) => [...all, read]);
+      } catch {
+        setError(t('compose.fileUnreadable', { name: file.name }));
+        return;
+      }
+    }
+  };
 
   const work = async (what: () => Promise<void>) => {
     setBusy(true);
@@ -167,12 +204,12 @@ export const Compose: Component<{ api: Api; from: string; start: Start; onClose:
     work(async () => {
       clearTimeout(timer);
       await saving;
-      if (JSON.stringify(fields()) !== kept) await keep();
+      if (mark() !== kept) await keep();
       props.onClose();
     });
   /** Closes and throws the message away; asked first when there is something to lose. */
   const discard = () => {
-    const changed = JSON.stringify(fields()) !== opened;
+    const changed = mark() !== opened;
     if ((changed || draftId() !== undefined) && !window.confirm(t('compose.confirmDiscard'))) return;
     clearTimeout(timer);
     void work(async () => {
@@ -185,7 +222,24 @@ export const Compose: Component<{ api: Api; from: string; start: Start; onClose:
   const [copies, setCopies] = createSignal(cc() !== '' || bcc() !== '');
   const [wide, setWide] = createSignal(false);
   return (
-    <form class="compose" classList={{ wide: wide() }} aria-label={t('compose.title')} onSubmit={submit}>
+    <form
+      class="compose"
+      classList={{ wide: wide(), dropping: over() }}
+      aria-label={t('compose.title')}
+      onSubmit={submit}
+      onDragOver={(e) => {
+        if (e.dataTransfer?.types.includes('Files')) {
+          e.preventDefault();
+          setOver(true);
+        }
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setOver(false);
+        void attach(e.dataTransfer?.files);
+      }}
+    >
       <header class="compose-head">
         <h2>{t('compose.title')}</h2>
         <button type="button" class="icon" aria-pressed={wide()} aria-label={t('compose.wide')} title={t('compose.wide')} onClick={() => setWide(!wide())}>
@@ -195,9 +249,6 @@ export const Compose: Component<{ api: Api; from: string; start: Start; onClose:
           ✕
         </button>
       </header>
-      <Show when={props.start.warning}>
-        <p class="note">{props.start.warning}</p>
-      </Show>
       <p class="line-field from">
         <span>{t('compose.from')}</span>
         <output>{props.from}</output>
@@ -219,6 +270,21 @@ export const Compose: Component<{ api: Api; from: string; start: Start; onClose:
         <input name="subject" value={subject()} onInput={(e) => setSubject(e.currentTarget.value)} />
       </label>
       <textarea class="body" name="text" rows="14" aria-label={t('compose.text')} value={text()} onInput={(e) => setText(e.currentTarget.value)} />
+      <Show when={files().length > 0}>
+        <ul class="files" aria-label={t('message.attachments')}>
+          <For each={files()}>
+            {(f) => (
+              <li>
+                <span class="name">{f.name}</span>
+                <span class="when">{size(f.size)}</span>
+                <button type="button" class="icon" aria-label={t('compose.removeFile', { name: f.name })} onClick={() => setFiles((all) => all.filter((x) => x.key !== f.key))}>
+                  ✕
+                </button>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
       <Show when={error() !== ''}>
         <p class="error" role="alert">
           {error()}
@@ -236,6 +302,17 @@ export const Compose: Component<{ api: Api; from: string; start: Start; onClose:
         <button type="button" disabled={busy()} onClick={() => void work(keep)}>
           {t('compose.save')}
         </button>
+        <label class="attach">
+          <span>📎 {t('compose.attach')}</span>
+          <input
+            type="file"
+            multiple
+            onChange={(e) => {
+              const input = e.currentTarget;
+              void attach(input.files).then(() => (input.value = ''));
+            }}
+          />
+        </label>
         <span class="spacer" />
         <button type="button" class="danger" disabled={busy()} onClick={discard}>
           {t('compose.cancel')}

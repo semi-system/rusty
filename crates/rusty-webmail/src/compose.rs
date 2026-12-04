@@ -23,6 +23,52 @@ pub struct Draft {
     pub text: String,
     /// The `Message-ID` of the message this answers, with its angle brackets.
     pub in_reply_to: Option<String>,
+    pub attachments: Vec<Attached>,
+}
+
+/// A file that goes with the message.
+#[derive(Debug, Default, Clone)]
+pub struct Attached {
+    pub name: String,
+    /// `type/subtype` as the browser said it; anything else is sent as unknown bytes.
+    pub content_type: String,
+    pub bytes: Vec<u8>,
+}
+
+/// The most files of one message, and the most bytes of them together.
+pub const MAX_ATTACHMENTS: usize = 20;
+pub const MAX_ATTACHED_BYTES: usize = 15 * 1024 * 1024;
+const MAX_FILE_NAME: usize = 100;
+
+/// A file name as it is written in a header: no path, no control character, nothing that ends the quoted value, at most [`MAX_FILE_NAME`] characters, words of RFC 2047 when it is not plain.
+fn file_name(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or("");
+    let kept: String = base.chars().filter(|c| !c.is_control() && !matches!(c, '"' | ';')).take(MAX_FILE_NAME).collect();
+    let kept = kept.trim();
+    match kept {
+        "" => "attachment".to_owned(),
+        k if plain(k) && !k.contains("=?") => k.to_owned(),
+        k => word_encoded(k),
+    }
+}
+
+/// The declared type, when it is a plain `type/subtype` that may carry base64 bytes; else unknown bytes.
+fn media_type(declared: &str) -> String {
+    let token = |s: &str| !s.is_empty() && s.len() <= 80 && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'-' | b'_'));
+    let d = declared.trim().to_ascii_lowercase();
+    match d.split_once('/') {
+        // `multipart/*` and `message/*` have an inner structure of their own that base64 would break.
+        Some((t, s)) if token(t) && token(s) && t != "multipart" && t != "message" => d,
+        _ => "application/octet-stream".to_owned(),
+    }
+}
+
+fn base64_lines(out: &mut Vec<u8>, bytes: &[u8]) {
+    let body = STANDARD.encode(bytes);
+    for line in body.as_bytes().chunks(76) {
+        out.extend_from_slice(line);
+        out.extend_from_slice(b"\r\n");
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -32,6 +78,7 @@ pub enum Invalid {
     Address,
     Subject,
     Reference,
+    Attachments,
 }
 
 /// An address as `local@domain` in its normal form, or `None`.
@@ -159,13 +206,31 @@ fn compose(from: &str, draft: &Draft, now: i64, saving: bool) -> Result<Composed
     if let Some(r) = reference {
         h.push_str(&format!("In-Reply-To: {r}\r\nReferences: {r}\r\n"));
     }
-    h.push_str("MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n");
-    let body = STANDARD.encode(draft.text.as_bytes());
-    let mut bytes = h.into_bytes();
-    for line in body.as_bytes().chunks(76) {
-        bytes.extend_from_slice(line);
-        bytes.extend_from_slice(b"\r\n");
+    if draft.attachments.len() > MAX_ATTACHMENTS || draft.attachments.iter().map(|a| a.bytes.len()).sum::<usize>() > MAX_ATTACHED_BYTES {
+        return Err(Invalid::Attachments);
     }
+    h.push_str("MIME-Version: 1.0\r\n");
+    const TEXT: &str = "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n";
+    let bytes = if draft.attachments.is_empty() {
+        let mut bytes = h.into_bytes();
+        bytes.extend_from_slice(TEXT.as_bytes());
+        base64_lines(&mut bytes, draft.text.as_bytes());
+        bytes
+    } else {
+        // A boundary no part can hold: the parts are base64, whose alphabet has no `-`.
+        let boundary = format!("=-{}", hex::encode(id));
+        h.push_str(&format!("Content-Type: multipart/mixed; boundary=\"{boundary}\"\r\n\r\n"));
+        let mut bytes = h.into_bytes();
+        bytes.extend_from_slice(format!("--{boundary}\r\n{TEXT}").as_bytes());
+        base64_lines(&mut bytes, draft.text.as_bytes());
+        for a in &draft.attachments {
+            let name = file_name(&a.name);
+            bytes.extend_from_slice(format!("--{boundary}\r\nContent-Type: {}\r\nContent-Disposition: attachment;\r\n filename=\"{name}\"\r\nContent-Transfer-Encoding: base64\r\n\r\n", media_type(&a.content_type)).as_bytes());
+            base64_lines(&mut bytes, &a.bytes);
+        }
+        bytes.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+        bytes
+    };
     Ok(Composed { bytes, recipients: all, subject: draft.subject.chars().take(200).collect() })
 }
 
@@ -260,5 +325,39 @@ mod tests {
         d.in_reply_to = Some("<abc@one.test>".into());
         let t = text(&build("alice@one.test", &d, 0).unwrap());
         assert!(t.contains("In-Reply-To: <abc@one.test>\r\nReferences: <abc@one.test>\r\n"));
+    }
+}
+#[cfg(test)]
+mod attachment_tests {
+    use super::*;
+
+    #[test]
+    fn files_go_with_the_text_and_come_back_as_the_reader_sees_them() {
+        let file = |name: &str, ctype: &str, bytes: &[u8]| Attached { name: name.into(), content_type: ctype.into(), bytes: bytes.to_vec() };
+        let d = Draft {
+            to: vec!["bob@one.test".into()],
+            text: "see attached".into(),
+            attachments: vec![file("report.pdf", "application/pdf", b"%PDF-1"), file("../../Báo cáo \"quý\".txt", "text/plain", b"--=-\r\nx"), file("a\r\nBcc: eve@x.test", "text/html\r\nX: y", b"1")],
+            ..Draft::default()
+        };
+        let c = build("alice@one.test", &d, 0).unwrap();
+        let head = String::from_utf8(c.bytes.clone()).unwrap();
+        assert!(!head.contains("\r\nBcc:") && !head.contains("\r\nX: y"), "{head}");
+        let v = crate::mail::view(&c.bytes);
+        assert_eq!(v.text, "see attached");
+        let names: Vec<_> = v.attachments.iter().map(|a| (a.name.clone().unwrap(), a.content_type.clone())).collect();
+        assert_eq!(names[0], ("report.pdf".to_owned(), "application/pdf".to_owned()));
+        assert_eq!(names[1], ("Báo cáo quý.txt".to_owned(), "text/plain".to_owned()), "no path, no quote");
+        assert_eq!(names[2].1, "application/octet-stream");
+        assert_eq!(crate::mail::attachment(&c.bytes, 1).unwrap().1, b"--=-\r\nx");
+    }
+
+    #[test]
+    fn too_many_or_too_large_files_are_refused() {
+        let one = Attached { name: "a".into(), content_type: String::new(), bytes: vec![0] };
+        let many = Draft { to: vec!["b@one.test".into()], attachments: vec![one.clone(); MAX_ATTACHMENTS + 1], ..Draft::default() };
+        assert_eq!(build("a@one.test", &many, 0).err(), Some(Invalid::Attachments));
+        let big = Draft { to: vec!["b@one.test".into()], attachments: vec![Attached { bytes: vec![0; MAX_ATTACHED_BYTES + 1], ..one }], ..Draft::default() };
+        assert_eq!(build("a@one.test", &big, 0).err(), Some(Invalid::Attachments));
     }
 }
