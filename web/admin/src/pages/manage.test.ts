@@ -281,7 +281,8 @@ describe('dns', () => {
     expect(within(table).getByText(t('dns.seen', { seen: 'v=spf1 +all' }))).toBeTruthy();
     expect(within(table).getByText(t('dns.required.recommended'))).toBeTruthy();
     expect(screen.getByText(t('dns.warning.no_public_ips'))).toBeTruthy();
-    expect((within(table).getAllByLabelText(t('dns.value'))[0] as HTMLInputElement).value).toBe('10 mail.example.org.');
+    expect((within(table).getAllByLabelText(t('dns.value'))[0] as HTMLInputElement).value).toBe('10 mail.example.org');
+    expect(within(table).queryByText('example.org.')).toBeNull();
   });
 
   it('queues a check and offers a reload', async () => {

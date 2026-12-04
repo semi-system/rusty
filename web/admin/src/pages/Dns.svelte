@@ -48,6 +48,9 @@
   }
 
   const when = (s: number): string => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(s * 1000));
+
+  // DNS panels add the final dot themselves, and many refuse a pasted one. A target of a single "." (no service) stays, and TXT values are shown as they are.
+  const bare = (v: string): string => v.replace(/(\S)\.$/, '$1');
 </script>
 
 <main id="content" tabindex="-1">
@@ -80,9 +83,9 @@
           <tbody>
             {#each data.records as r (r.name + '|' + r.type + '|' + r.value)}
               <tr>
-                <th scope="row"><span class="mono">{r.name}</span><br /><span class="muted">{r.purpose}</span></th>
+                <th scope="row"><span class="mono">{bare(r.name)}</span><br /><span class="muted">{r.purpose}</span></th>
                 <td><span class="mono">{r.type}</span></td>
-                <td><Copy value={r.value} label={t('dns.value')} /></td>
+                <td><Copy value={r.type === 'TXT' ? r.value : bare(r.value)} label={t('dns.value')} /></td>
                 <td>{tFor('dns.required.', r.required, 'dns.required.optional')}</td>
                 <td>
                   <Badge tone={r.status === 'ok' ? 'ok' : r.status === 'warning' || r.status === 'pending' ? 'warn' : r.status === 'missing' || r.status === 'mismatch' ? 'danger' : 'neutral'}>{tFor('dns.status.', r.status, 'dns.status.unknown')}</Badge>
