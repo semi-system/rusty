@@ -231,20 +231,43 @@ fn compose(from: &str, draft: &Draft, now: i64, saving: bool) -> Result<Composed
             content.push_str(&format!("--{inner}--\r\n"));
         }
     }
-    let bytes = if draft.attachments.is_empty() {
+    // The pictures the HTML shows go with it (multipart/related); the other files go beside the whole.
+    let shown = |n: usize, a: &Attached| media_type(&a.content_type).starts_with("image/") && draft.html.as_ref().is_some_and(|h| h.contains(&format!("cid:{}\"", crate::rich::content_id(n))));
+    let part = |out: &mut Vec<u8>, a: &Attached, id: Option<String>| {
+        let name = file_name(&a.name);
+        let place = match &id {
+            Some(id) => format!("Content-ID: <{id}>\r\nContent-Disposition: inline;"),
+            None => "Content-Disposition: attachment;".to_owned(),
+        };
+        out.extend_from_slice(format!("Content-Type: {}\r\n{place}\r\n filename=\"{name}\"\r\nContent-Transfer-Encoding: base64\r\n\r\n", media_type(&a.content_type)).as_bytes());
+        base64_lines(out, &a.bytes);
+    };
+    let mut body_bytes = content.into_bytes();
+    if draft.attachments.iter().enumerate().any(|(n, a)| shown(n, a)) {
+        let boundary = format!("=-rel-{}", hex::encode(id));
+        let mut related = format!("Content-Type: multipart/related; boundary=\"{boundary}\"\r\n\r\n--{boundary}\r\n").into_bytes();
+        related.append(&mut body_bytes);
+        for (n, a) in draft.attachments.iter().enumerate().filter(|(n, a)| shown(*n, a)) {
+            related.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+            part(&mut related, a, Some(crate::rich::content_id(n)));
+        }
+        related.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+        body_bytes = related;
+    }
+    let others: Vec<&Attached> = draft.attachments.iter().enumerate().filter(|(n, a)| !shown(*n, a)).map(|(_, a)| a).collect();
+    let bytes = if others.is_empty() {
         let mut bytes = h.into_bytes();
-        bytes.extend_from_slice(content.as_bytes());
+        bytes.extend_from_slice(&body_bytes);
         bytes
     } else {
         let boundary = format!("=-{}", hex::encode(id));
         h.push_str(&format!("Content-Type: multipart/mixed; boundary=\"{boundary}\"\r\n\r\n"));
         let mut bytes = h.into_bytes();
         bytes.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
-        bytes.extend_from_slice(content.as_bytes());
-        for a in &draft.attachments {
-            let name = file_name(&a.name);
-            bytes.extend_from_slice(format!("--{boundary}\r\nContent-Type: {}\r\nContent-Disposition: attachment;\r\n filename=\"{name}\"\r\nContent-Transfer-Encoding: base64\r\n\r\n", media_type(&a.content_type)).as_bytes());
-            base64_lines(&mut bytes, &a.bytes);
+        bytes.extend_from_slice(&body_bytes);
+        for a in others {
+            bytes.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+            part(&mut bytes, a, None);
         }
         bytes.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
         bytes
@@ -398,5 +421,22 @@ mod formatted_tests {
         assert_eq!(v.attachments.len(), 1);
         let alone = crate::mail::view(&build("alice@one.test", &Draft { attachments: Vec::new(), ..d }, 0).unwrap().bytes);
         assert!(alone.attachments.is_empty() && alone.html.is_some());
+    }
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_the_html_shows_travels_with_it_and_is_listed_before_the_other_files() {
+        let file = |name: &str, kind: &str| Attached { name: name.into(), content_type: kind.into(), bytes: name.as_bytes().to_vec() };
+        let html = crate::rich::html(&[crate::rich::Block { t: crate::rich::Kind::P, lines: vec![vec![crate::rich::Run { img: Some(0), ..Default::default() }]] }]).unwrap();
+        let d = Draft { to: vec!["bob@one.test".into()], html: Some(html), attachments: vec![file("p.png", "image/png"), file("a.pdf", "application/pdf")], ..Draft::default() };
+        let bytes = build("alice@one.test", &d, 0).unwrap().bytes;
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        assert!(text.contains("multipart/related") && text.contains("Content-ID: <part0@inline>"), "{text}");
+        let v = crate::mail::view(&bytes);
+        assert_eq!(v.attachments.iter().map(|a| (a.name.clone().unwrap(), a.content_id.clone())).collect::<Vec<_>>(), [("p.png".to_owned(), Some("part0@inline".to_owned())), ("a.pdf".to_owned(), None)]);
     }
 }

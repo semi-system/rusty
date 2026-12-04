@@ -582,3 +582,4 @@ dd {
 .compose button[aria-pressed='true'] {
   border-color: var(--accent);
 }
+.compose .rich img { max-width: 100%; height: auto; }

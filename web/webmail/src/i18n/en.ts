@@ -73,6 +73,7 @@ export const en = {
   'format.link': 'Link',
   'format.linkAsk': 'Address of the link',
   'format.emoji': 'Emoji',
+  'format.picture': 'Insert picture',
   'compose.attach': 'Attach files',
   'compose.removeFile': 'Remove {name}',
   'compose.filesTooLarge': 'At most {count} files and {size} together.',

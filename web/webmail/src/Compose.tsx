@@ -1,7 +1,7 @@
 import { createEffect, createSignal, For, onCleanup, onMount, Show, type Component } from 'solid-js';
 import { addressesOf, type Api, type Contact } from './api';
 import { Editor } from './Editor';
-import { fromText, toBlocks, toText, type Block } from './rich';
+import { fromText, pictures, placed, quoted, toBlocks, toText, type Block } from './rich';
 import { MAX_FILE_BYTES, MAX_FILES, readFile, type Draftfile } from './files';
 import { size } from './format';
 import { errorText } from './errors';
@@ -17,6 +17,8 @@ export interface Start {
   inReplyTo?: string;
   /** Where the formatted form of a draft is read from. */
   htmlUrl?: string;
+  /** For an answer or a forward of a formatted message: the lines above it, and whether it is quoted. */
+  above?: { text: string; quote: boolean };
   /** The files the message starts with. */
   files?: Draftfile[];
   /** The draft being edited, if any. */
@@ -120,6 +122,8 @@ export const Compose: Component<{ api: Api; from: string; start: Start; onClose:
   const [saved, setSaved] = createSignal(false);
   const [files, setFiles] = createSignal<Draftfile[]>(props.start.files ?? []);
   const [over, setOver] = createSignal(false);
+  // Where each picture of the text is shown from.
+  const sources = new Map<number, string>();
   // Formatting on: `blocks` is the message and `text` its plain half.
   const [rich, setRich] = createSignal(remembered() || props.start.htmlUrl !== undefined);
   const [blocks, setBlocks] = createSignal<Block[]>(fromText(props.start.text));
@@ -152,7 +156,16 @@ export const Compose: Component<{ api: Api; from: string; start: Start; onClose:
     ...(props.start.inReplyTo ? { in_reply_to: props.start.inReplyTo } : {}),
   });
   /** The message as the server takes it. */
-  const fields = (list: Draftfile[] = files()) => ({ ...written(), ...(rich() ? { rich: blocks() } : {}), ...(list.length === 0 ? {} : { attachments: list.map((f) => f.ref) }) });
+  /** The files that go: the pictures the text shows first (the order they are read back in), then the others. */
+  const going = () => {
+    const used = rich() ? pictures(blocks()) : new Set<number>();
+    return [...files().filter((f) => f.inline && used.has(f.key)), ...files().filter((f) => !f.inline)];
+  };
+  const fields = (list: Draftfile[] = going()) => ({
+    ...written(),
+    ...(rich() ? { rich: placed(blocks(), new Map(list.map((f, part) => [f.key, part]))) } : {}),
+    ...(list.length === 0 ? {} : { attachments: list.map((f) => f.ref) }),
+  });
   /** What tells whether the form changed: the files by their keys, so that a file the server now keeps is the same file. */
   const mark = () => JSON.stringify([written(), files().map((f) => f.key), rich() ? blocks() : null]);
   // What the form held when it was opened or last saved: only something else is worth saving.
@@ -164,14 +177,14 @@ export const Compose: Component<{ api: Api; from: string; start: Start; onClose:
   const keep = (): Promise<void> => {
     clearTimeout(timer);
     const run = saving.then(async () => {
-      const list = files();
+      const list = going();
       const now = mark();
       const made = await props.api.saveDraft(fields(list), draftId());
       setDraftId(made.id);
       // The new draft has the files, in the order sent: they are named from it from now on (the draft they came from is gone).
       const place = new Map(list.map((f, part) => [f.key, part]));
       setFiles((all) =>
-        all.map((f) => {
+        all.filter((f) => !f.inline || place.has(f.key)).map((f) => {
           const part = place.get(f.key);
           return part === undefined ? f : { ...f, ref: { message: made.id, part } };
         }),
@@ -192,23 +205,48 @@ export const Compose: Component<{ api: Api; from: string; start: Start; onClose:
   });
   onCleanup(() => clearTimeout(timer));
 
-  // A draft saved with formatting comes back with it: its HTML is read into blocks (never put into the page as markup).
+  // A formatted draft, and the formatted message that is answered or forwarded, are read into blocks (never put into the page as markup).
   onMount(async () => {
     if (props.start.htmlUrl === undefined) return;
     try {
       const res = await fetch(props.start.htmlUrl, { credentials: 'same-origin' });
       if (!res.ok || mark() !== opened) return;
-      const next = toBlocks(new DOMParser().parseFromString(await res.text(), 'text/html').body);
-      setBlocks(next);
+      const body = new DOMParser().parseFromString(await res.text(), 'text/html').body;
+      // A picture of the message that is a file here too (a draft, a forward) stays in its place.
+      body.querySelectorAll('img[data-part]').forEach((img) => {
+        const file = files()[Number(img.getAttribute('data-part'))];
+        if (file) {
+          img.setAttribute('data-key', String(file.key));
+          sources.set(file.key, img.getAttribute('src') ?? '');
+        }
+      });
+      const read = toBlocks(body);
+      const shown = pictures(read);
+      setFiles((all) => all.map((f) => (shown.has(f.key) ? { ...f, inline: true } : f)));
+      const above = props.start.above;
+      const next = above === undefined ? read : [...fromText(above.text), ...(above.quote ? [quoted(read)] : read)];
+      edit(next);
       setContent({ blocks: next });
+      setRich(true);
       opened = kept = mark();
     } catch {
       // The plain text stays.
     }
   });
 
+  /** A picture for the text: a file of the message like the others, within the same limits. */
+  const addPicture = async (file: File) => {
+    const before = files().length;
+    await attach([file], true);
+    const added = files()[before];
+    if (!added || !('data' in added.ref)) return null;
+    const src = `data:${added.ref.content_type};base64,${added.ref.data}`;
+    sources.set(added.key, src);
+    return { key: added.key, src };
+  };
+
   /** Adds the files picked or dropped, as many as the limits allow. */
-  const attach = async (picked: FileList | null | undefined) => {
+  const attach = async (picked: FileList | File[] | null | undefined, inline = false) => {
     setError('');
     for (const file of Array.from(picked ?? [])) {
       const total = files().reduce((n, f) => n + f.size, 0) + file.size;
@@ -218,7 +256,7 @@ export const Compose: Component<{ api: Api; from: string; start: Start; onClose:
       }
       try {
         const read = await readFile(file);
-        setFiles((all) => [...all, read]);
+        setFiles((all) => [...all, inline ? { ...read, inline } : read]);
       } catch {
         setError(t('compose.fileUnreadable', { name: file.name }));
         return;
@@ -324,12 +362,12 @@ const submit = (e: SubmitEvent) => {    e.preventDefault();    send();  };  cons
       </label>
       <Show when={rich()} fallback={<textarea class="body" name="text" rows="14" aria-label={t('compose.text')} value={text()} onInput={(e) => setText(e.currentTarget.value)} />}>
         <Show when={content()} keyed>
-          {(c) => <Editor start={c.blocks} onChange={edit} />}
+          {(c) => <Editor start={c.blocks} onChange={edit} source={(key) => sources.get(key)} onPicture={addPicture} />}
         </Show>
       </Show>
-      <Show when={files().length > 0}>
+      <Show when={files().some((f) => !f.inline)}>
         <ul class="files" aria-label={t('message.attachments')}>
-          <For each={files()}>
+          <For each={files().filter((f) => !f.inline)}>
             {(f) => (
               <li>
                 <span class="name">{f.name}</span>

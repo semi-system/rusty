@@ -398,6 +398,36 @@ describe('the webmail page', () => {
     expect(await screen.findByText(en['compose.scheduled'])).toBeTruthy();
   });
 
+  it('puts a picture into the text and sends it as a file the text names', async () => {
+    const a = signedIn();
+    render(() => <App api={a} />);
+    fireEvent.click(await screen.findByText(en['compose.new']));
+    fireEvent.input(await screen.findByLabelText(en['compose.to']), { target: { value: 'bob@one.test' } });
+    fireEvent.click(screen.getByText('Aa'));
+    const picker = document.querySelector('input[data-picture]') as HTMLInputElement;
+    fireEvent.change(picker, { target: { files: [new File(['abc'], 'p.png', { type: 'image/png' })] } });
+    await waitFor(() => expect(document.querySelector('.rich img')).not.toBeNull());
+    expect(document.querySelector('.rich img')!.getAttribute('src')).toBe('data:image/png;base64,YWJj');
+    fireEvent.click(screen.getByText(en['compose.send']));
+    await waitFor(() => expect(a.send).toHaveBeenCalled());
+    const sent = (a.send as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as { rich: { lines: unknown[][] }[]; attachments: unknown[] };
+    expect(sent.attachments).toEqual([{ name: 'p.png', content_type: 'image/png', data: 'YWJj' }]);
+    expect(JSON.stringify(sent.rich)).toContain('"img":0');
+    localStorage.clear();
+  });
+
+  it('answers a formatted message with its formatting in the quotation', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, text: async () => '<div><b>Noon?</b></div><img src="https://tracker.test/p.gif">' }));
+    const a = signedIn({ message: vi.fn().mockResolvedValue({ ...message, has_html: true }) });
+    render(() => <App api={a} />);
+    fireEvent.click(await screen.findByText('Lunch'));
+    fireEvent.click(await screen.findByText(en['action.reply']));
+    await waitFor(() => expect(document.querySelector('.rich blockquote b')?.textContent).toBe('Noon?'));
+    expect(document.querySelector('.rich img')).toBeNull();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
   it('forwards the open message to nobody yet, under a subject of its own', async () => {
     render(() => <App api={signedIn()} />);
     fireEvent.click(await screen.findByText('Lunch'));

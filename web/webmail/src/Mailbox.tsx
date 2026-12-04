@@ -104,11 +104,11 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
     });
   const answer = (all: boolean) => {
     const m = opened();
-    if (m !== null) setComposing(replyStart(m, props.address, sign(), all));
+    if (m !== null) setComposing(replyStart(m, props.address, sign(), all, props.api.htmlUrl(m.id)));
   };
   const forward = () => {
     const m = opened();
-    if (m !== null) setComposing(forwardStart(m, sign()));
+    if (m !== null) setComposing(forwardStart(m, sign(), props.api.htmlUrl(m.id)));
   };
   /** The composer was closed: the folder counts change, and the Drafts list when it is the one shown. */
   const composed = () =>

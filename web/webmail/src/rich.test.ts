@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fill, fromText, linkOf, toBlocks, toText, type Block } from './rich';
+import { fill, fromText, linkOf, pictures, placed, quoted, toBlocks, toText, type Block } from './rich';
 
 const read = (html: string): Block[] => {
   const el = document.createElement('div');
@@ -31,5 +31,19 @@ describe('the formatting of a message', () => {
     fill(el, blocks);
     expect(toBlocks(el)).toEqual(blocks);
     expect(toText(fromText('a\n\nb'))).toBe('a\n\nb');
+  });
+});
+
+describe('pictures and quotations', () => {
+  it('keeps only the pictures the composer put there, and names each by the place of its file', () => {
+    const blocks = read('<div>a<img data-key="7" src="data:x"><img src="https://tracker.test/p.gif"></div>');
+    expect(blocks).toEqual([{ t: 'p', lines: [[{ s: 'a' }, { s: '', img: 7 }]] }]);
+    expect([...pictures(blocks)]).toEqual([7]);
+    expect(placed(blocks, new Map([[7, 0]]))[0]!.lines[0]![1]).toEqual({ s: '', img: 0 });
+    expect(placed(blocks, new Map())[0]!.lines[0]).toEqual([{ s: 'a' }]);
+  });
+
+  it('quotes a formatted message keeping its formatting', () => {
+    expect(quoted(read('<div><b>Noon?</b></div><ul><li>x</li></ul><img data-key="1">'))).toEqual({ t: 'quote', lines: [[{ s: 'Noon?', b: true }], [{ s: '• ' }, { s: 'x' }], []] });
   });
 });

@@ -15,7 +15,7 @@ const quoted = (text: string): string =>
 /**
  * The answer to `m`, written by `me`. A message `me` sent is answered to the people it went to. With `all`, everybody else who received it is copied; no address appears twice and `me` is never added.
  */
-export function replyStart(m: Message, me: string, signature: string, all: boolean): Start {
+export function replyStart(m: Message, me: string, signature: string, all: boolean, htmlUrl?: string): Start {
   const mine = (a: string) => a.toLowerCase() === me.toLowerCase();
   const sender = addressesOf(m.from);
   const sentByMe = sender.length > 0 && sender.every(mine);
@@ -35,17 +35,19 @@ export function replyStart(m: Message, me: string, signature: string, all: boole
     ...(cc.length > 0 ? { cc: cc.join(', ') } : {}),
     subject: prefixed(m.subject, t('compose.replyPrefix')),
     text: `\n\n${signature}\n${t('compose.quote', { from: m.from })}\n${quoted(m.text)}\n`,
+    ...(m.has_html && htmlUrl ? { htmlUrl, above: { text: `\n\n${signature}\n${t('compose.quote', { from: m.from })}`, quote: true } } : {}),
     inReplyTo: m.message_id,
   };
 }
 
 /** `m` passed on: its heading lines and its text under what the person writes, with its attachments. */
-export function forwardStart(m: Message, signature: string): Start {
+export function forwardStart(m: Message, signature: string, htmlUrl?: string): Start {
   const head = [t('compose.forwarded'), `${t('message.from')}: ${m.from}`, `${t('message.to')}: ${m.to}`, ...(m.cc === '' ? [] : [`${t('message.cc')}: ${m.cc}`]), `${t('compose.subject')}: ${m.subject}`];
   return {
     to: '',
     subject: prefixed(m.subject, t('compose.forwardPrefix')),
     text: `\n\n${signature}\n${head.join('\n')}\n\n${m.text}\n`,
     ...(m.attachments.length > 0 ? { files: filesOf(m.id, m.attachments) } : {}),
+    ...(m.has_html && htmlUrl ? { htmlUrl, above: { text: `\n\n${signature}\n${head.join('\n')}\n`, quote: false } } : {}),
   };
 }
