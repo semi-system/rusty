@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::api::{error, WebmailApp};
 use crate::compose::{self, Draft, Invalid};
 use crate::mail;
+use crate::rich;
 
 const OUTBOX_PAGE: i64 = 50;
 
@@ -94,6 +95,8 @@ struct SendBody {
     in_reply_to: Option<String>,
     #[serde(default)]
     attachments: Vec<FileBody>,
+    /// The formatted form of `text`.
+    rich: Option<Vec<rich::Block>>,
     /// The draft this message was made from: it is removed once the message is queued.
     draft_id: Option<i64>,
 }
@@ -115,7 +118,11 @@ async fn send(app: &WebmailApp, req: Request) -> Response {
         Ok(a) => a,
         Err(r) => return r,
     };
-    let draft = Draft { to: b.to, cc: b.cc, bcc: b.bcc, subject: b.subject, text: b.text, in_reply_to: b.in_reply_to, attachments };
+    let html = match b.rich.as_deref().map(rich::html) {
+        Some(None) => return error(413, "too_large"),
+        h => h.flatten(),
+    };
+    let draft = Draft { to: b.to, cc: b.cc, bcc: b.bcc, subject: b.subject, text: b.text, html, in_reply_to: b.in_reply_to, attachments };
     let composed = match compose::build(&session.address, &draft, compose::now()) {
         Ok(c) => c,
         Err(Invalid::NoRecipient) => return error(400, "no_recipient"),
@@ -255,6 +262,8 @@ struct DraftBody {
     in_reply_to: Option<String>,
     #[serde(default)]
     attachments: Vec<FileBody>,
+    /// The formatted form of `text`.
+    rich: Option<Vec<rich::Block>>,
 }
 
 /// `POST /api/v1/drafts`: keep what is typed in the Drafts folder (replacing the draft `id` when there is one); answers the id of the new draft.
@@ -269,7 +278,11 @@ async fn save_draft(app: &WebmailApp, req: Request) -> Response {
         Ok(a) => a,
         Err(r) => return r,
     };
-    let draft = Draft { to: b.to, cc: b.cc, bcc: b.bcc, subject: b.subject, text: b.text, in_reply_to: b.in_reply_to, attachments };
+    let html = match b.rich.as_deref().map(rich::html) {
+        Some(None) => return error(413, "too_large"),
+        h => h.flatten(),
+    };
+    let draft = Draft { to: b.to, cc: b.cc, bcc: b.bcc, subject: b.subject, text: b.text, html, in_reply_to: b.in_reply_to, attachments };
     let composed = match compose::build_draft(&session.address, &draft, compose::now()) {
         Ok(c) => c,
         Err(Invalid::NoRecipient) => return error(400, "no_recipient"),

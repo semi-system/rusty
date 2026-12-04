@@ -1,5 +1,7 @@
 /** The client of the webmail API (docs/design-webmail.md). The CSRF token lives in memory only; the session is the `__Host-` cookie the browser keeps. */
 
+import type { Block } from './rich';
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -85,6 +87,8 @@ export interface Draft {
   text: string;
   in_reply_to?: string;
   attachments?: FileRef[];
+  /** The text with its formatting. */
+  rich?: Block[];
   /// The draft this was made from; it is removed when the message is queued.
   draft_id?: number;
 }

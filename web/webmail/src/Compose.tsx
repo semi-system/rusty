@@ -1,5 +1,7 @@
-import { createEffect, createSignal, For, onCleanup, Show, type Component } from 'solid-js';
+import { createEffect, createSignal, For, onCleanup, onMount, Show, type Component } from 'solid-js';
 import { addressesOf, type Api, type Contact } from './api';
+import { Editor } from './Editor';
+import { fromText, toBlocks, toText, type Block } from './rich';
 import { MAX_FILE_BYTES, MAX_FILES, readFile, type Draftfile } from './files';
 import { size } from './format';
 import { errorText } from './errors';
@@ -13,6 +15,8 @@ export interface Start {
   cc?: string;
   bcc?: string;
   inReplyTo?: string;
+  /** Where the formatted form of a draft is read from. */
+  htmlUrl?: string;
   /** The files the message starts with. */
   files?: Draftfile[];
   /** The draft being edited, if any. */
@@ -91,6 +95,15 @@ const AddressField: Component<{ api: Api; name: string; label: string; value: st
 const AUTOSAVE_MS = 3000;
 // shortcut: every save writes the whole message again on the server, files included, so with files it waits longer; a draft store of parts would be the way if that is still too much.
 const AUTOSAVE_FILES_MS = 30000;
+/** Whether the person writes with formatting: their choice is remembered by the browser. */
+const RICH_KEY = 'rusty.webmail.rich';
+const remembered = (): boolean => {
+  try {
+    return localStorage.getItem(RICH_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
 
 export const Compose: Component<{ api: Api; from: string; start: Start; onClose: () => void; onSent: () => void }> = (props) => {
   const [to, setTo] = createSignal(props.start.to);
@@ -105,6 +118,29 @@ export const Compose: Component<{ api: Api; from: string; start: Start; onClose:
   const [saved, setSaved] = createSignal(false);
   const [files, setFiles] = createSignal<Draftfile[]>(props.start.files ?? []);
   const [over, setOver] = createSignal(false);
+  // Formatting on: `blocks` is the message and `text` its plain half.
+  const [rich, setRich] = createSignal(remembered() || props.start.htmlUrl !== undefined);
+  const [blocks, setBlocks] = createSignal<Block[]>(fromText(props.start.text));
+  // The editor is made again when what it starts with is replaced.
+  const [content, setContent] = createSignal({ blocks: blocks() });
+  const edit = (next: Block[]) => {
+    setBlocks(next);
+    setText(toText(next));
+  };
+  const toggle = () => {
+    const on = !rich();
+    if (on) {
+      const next = fromText(text());
+      setBlocks(next);
+      setContent({ blocks: next });
+    }
+    setRich(on);
+    try {
+      localStorage.setItem(RICH_KEY, on ? '1' : '0');
+    } catch {
+      // No storage: the choice lasts for this message.
+    }
+  };
   const written = () => ({
     to: addressesOf(to()),
     cc: addressesOf(cc()),
@@ -114,11 +150,11 @@ export const Compose: Component<{ api: Api; from: string; start: Start; onClose:
     ...(props.start.inReplyTo ? { in_reply_to: props.start.inReplyTo } : {}),
   });
   /** The message as the server takes it. */
-  const fields = (list: Draftfile[] = files()) => ({ ...written(), ...(list.length === 0 ? {} : { attachments: list.map((f) => f.ref) }) });
+  const fields = (list: Draftfile[] = files()) => ({ ...written(), ...(rich() ? { rich: blocks() } : {}), ...(list.length === 0 ? {} : { attachments: list.map((f) => f.ref) }) });
   /** What tells whether the form changed: the files by their keys, so that a file the server now keeps is the same file. */
-  const mark = () => JSON.stringify([written(), files().map((f) => f.key)]);
+  const mark = () => JSON.stringify([written(), files().map((f) => f.key), rich() ? blocks() : null]);
   // What the form held when it was opened or last saved: only something else is worth saving.
-  const opened = mark();
+  let opened = mark();
   let kept = opened;
   let timer: ReturnType<typeof setTimeout> | undefined;
   // Saves run one after the other, so each one replaces the draft the one before it made.
@@ -153,6 +189,21 @@ export const Compose: Component<{ api: Api; from: string; start: Start; onClose:
     timer = setTimeout(() => void keep().catch(() => undefined), files().length > 0 ? AUTOSAVE_FILES_MS : AUTOSAVE_MS);
   });
   onCleanup(() => clearTimeout(timer));
+
+  // A draft saved with formatting comes back with it: its HTML is read into blocks (never put into the page as markup).
+  onMount(async () => {
+    if (props.start.htmlUrl === undefined) return;
+    try {
+      const res = await fetch(props.start.htmlUrl, { credentials: 'same-origin' });
+      if (!res.ok || mark() !== opened) return;
+      const next = toBlocks(new DOMParser().parseFromString(await res.text(), 'text/html').body);
+      setBlocks(next);
+      setContent({ blocks: next });
+      opened = kept = mark();
+    } catch {
+      // The plain text stays.
+    }
+  });
 
   /** Adds the files picked or dropped, as many as the limits allow. */
   const attach = async (picked: FileList | null | undefined) => {
@@ -269,7 +320,11 @@ export const Compose: Component<{ api: Api; from: string; start: Start; onClose:
         <span>{t('compose.subject')}</span>
         <input name="subject" value={subject()} onInput={(e) => setSubject(e.currentTarget.value)} />
       </label>
-      <textarea class="body" name="text" rows="14" aria-label={t('compose.text')} value={text()} onInput={(e) => setText(e.currentTarget.value)} />
+      <Show when={rich()} fallback={<textarea class="body" name="text" rows="14" aria-label={t('compose.text')} value={text()} onInput={(e) => setText(e.currentTarget.value)} />}>
+        <Show when={content()} keyed>
+          {(c) => <Editor start={c.blocks} onChange={edit} />}
+        </Show>
+      </Show>
       <Show when={files().length > 0}>
         <ul class="files" aria-label={t('message.attachments')}>
           <For each={files()}>
@@ -313,6 +368,9 @@ export const Compose: Component<{ api: Api; from: string; start: Start; onClose:
             }}
           />
         </label>
+        <button type="button" aria-pressed={rich()} title={t('compose.formatting')} onClick={toggle}>
+          {t('compose.formattingFace')}
+        </button>
         <span class="spacer" />
         <button type="button" class="danger" disabled={busy()} onClick={discard}>
           {t('compose.cancel')}

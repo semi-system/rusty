@@ -364,6 +364,23 @@ describe('the webmail page', () => {
     await waitFor(() => expect(a.send).toHaveBeenCalledWith(expect.objectContaining({ draft_id: 77, attachments: [{ message: 77, part: 0 }] })));
   });
 
+  it('turns formatting on, keeps what was typed, and sends it with its blocks', async () => {
+    const a = signedIn();
+    render(() => <App api={a} />);
+    fireEvent.click(await screen.findByText(en['compose.new']));
+    fireEvent.input(await screen.findByLabelText(en['compose.to']), { target: { value: 'bob@one.test' } });
+    fireEvent.input(screen.getByLabelText(en['compose.text']), { target: { value: 'hello' } });
+    fireEvent.click(screen.getByText('Aa'));
+    const box = screen.getByLabelText(en['compose.text']) as HTMLDivElement;
+    expect(box.textContent).toBe('hello');
+    expect(screen.getByRole('button', { name: en['format.bold'] })).toBeTruthy();
+    box.innerHTML = '<div><b>hello</b> you</div>';
+    fireEvent.input(box);
+    fireEvent.click(screen.getByText(en['compose.send']));
+    await waitFor(() => expect(a.send).toHaveBeenCalledWith(expect.objectContaining({ text: 'hello you', rich: [{ t: 'p', lines: [[{ s: 'hello', b: true }, { s: ' you' }]] }] })));
+    localStorage.clear();
+  });
+
   it('forwards the open message to nobody yet, under a subject of its own', async () => {
     render(() => <App api={signedIn()} />);
     fireEvent.click(await screen.findByText('Lunch'));

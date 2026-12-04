@@ -21,6 +21,8 @@ pub struct Draft {
     pub bcc: Vec<String>,
     pub subject: String,
     pub text: String,
+    /// The same message with its formatting, as HTML written by [`crate::rich`]; none for a plain message.
+    pub html: Option<String>,
     /// The `Message-ID` of the message this answers, with its angle brackets.
     pub in_reply_to: Option<String>,
     pub attachments: Vec<Attached>,
@@ -210,19 +212,35 @@ fn compose(from: &str, draft: &Draft, now: i64, saving: bool) -> Result<Composed
         return Err(Invalid::Attachments);
     }
     h.push_str("MIME-Version: 1.0\r\n");
-    const TEXT: &str = "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n";
+    // The text, alone or as the plain half of an alternative with the formatted one.
+    let mut content = String::new();
+    let body = |out: &mut String, kind: &str, text: &str| {
+        let mut lines = Vec::new();
+        base64_lines(&mut lines, text.as_bytes());
+        out.push_str(&format!("Content-Type: text/{kind}; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}", String::from_utf8_lossy(&lines)));
+    };
+    // Boundaries no part can hold: the parts are base64, whose alphabet has no `-`.
+    match &draft.html {
+        None => body(&mut content, "plain", &draft.text),
+        Some(html) => {
+            let inner = format!("=-alt-{}", hex::encode(id));
+            content.push_str(&format!("Content-Type: multipart/alternative; boundary=\"{inner}\"\r\n\r\n--{inner}\r\n"));
+            body(&mut content, "plain", &draft.text);
+            content.push_str(&format!("--{inner}\r\n"));
+            body(&mut content, "html", html);
+            content.push_str(&format!("--{inner}--\r\n"));
+        }
+    }
     let bytes = if draft.attachments.is_empty() {
         let mut bytes = h.into_bytes();
-        bytes.extend_from_slice(TEXT.as_bytes());
-        base64_lines(&mut bytes, draft.text.as_bytes());
+        bytes.extend_from_slice(content.as_bytes());
         bytes
     } else {
-        // A boundary no part can hold: the parts are base64, whose alphabet has no `-`.
         let boundary = format!("=-{}", hex::encode(id));
         h.push_str(&format!("Content-Type: multipart/mixed; boundary=\"{boundary}\"\r\n\r\n"));
         let mut bytes = h.into_bytes();
-        bytes.extend_from_slice(format!("--{boundary}\r\n{TEXT}").as_bytes());
-        base64_lines(&mut bytes, draft.text.as_bytes());
+        bytes.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+        bytes.extend_from_slice(content.as_bytes());
         for a in &draft.attachments {
             let name = file_name(&a.name);
             bytes.extend_from_slice(format!("--{boundary}\r\nContent-Type: {}\r\nContent-Disposition: attachment;\r\n filename=\"{name}\"\r\nContent-Transfer-Encoding: base64\r\n\r\n", media_type(&a.content_type)).as_bytes());
@@ -359,5 +377,26 @@ mod attachment_tests {
         assert_eq!(build("a@one.test", &many, 0).err(), Some(Invalid::Attachments));
         let big = Draft { to: vec!["b@one.test".into()], attachments: vec![Attached { bytes: vec![0; MAX_ATTACHED_BYTES + 1], ..one }], ..Draft::default() };
         assert_eq!(build("a@one.test", &big, 0).err(), Some(Invalid::Attachments));
+    }
+}
+
+#[cfg(test)]
+mod formatted_tests {
+    use super::*;
+
+    #[test]
+    fn a_formatted_message_has_both_halves_and_the_reader_sees_each_with_the_files_beside_them() {
+        let d = Draft {
+            to: vec!["bob@one.test".into()],
+            text: "bold".into(),
+            html: Some("<div><b>bold</b></div>".into()),
+            attachments: vec![Attached { name: "a.txt".into(), content_type: "text/plain".into(), bytes: b"file".to_vec() }],
+            ..Draft::default()
+        };
+        let v = crate::mail::view(&build("alice@one.test", &d, 0).unwrap().bytes);
+        assert_eq!((v.text.as_str(), v.html.as_deref()), ("bold", Some("<div><b>bold</b></div>")));
+        assert_eq!(v.attachments.len(), 1);
+        let alone = crate::mail::view(&build("alice@one.test", &Draft { attachments: Vec::new(), ..d }, 0).unwrap().bytes);
+        assert!(alone.attachments.is_empty() && alone.html.is_some());
     }
 }
