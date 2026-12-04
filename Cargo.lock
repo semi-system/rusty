@@ -2238,12 +2238,14 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
+ "bytes",
  "rcgen",
  "rustix",
  "rustls",
  "rusty-core",
  "rusty-ctl",
  "rusty-directory",
+ "rusty-http",
  "rusty-imap",
  "rusty-managesieve",
  "rusty-metrics",
@@ -2254,6 +2256,7 @@ dependencies = [
  "rusty-smtp",
  "rusty-store",
  "rusty-svc",
+ "rusty-webmail",
  "serde_json",
  "tempfile",
  "tokio",
@@ -2715,6 +2718,7 @@ dependencies = [
 name = "rusty-webmail"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "base64 0.23.1",
  "bytes",
  "hex",

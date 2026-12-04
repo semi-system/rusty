@@ -81,13 +81,19 @@ pub async fn start(cfg: &StartupConfig, store: &Store, shutdown: CancellationTok
     let authenticator = Arc::new(LocalAuthenticator::new(directory.clone()).await?);
     let second = crate::second_factor::SecondFactor::new(repos.totp.clone(), webmail.totp_key_file.as_deref(), &FileSecretSource::new())?;
     let auth = WebmailAuth::new(authenticator, directory.clone(), sessions, throttle, second);
-    // The mail: the platform blob store (a filesystem directory, or the S3 bucket of `[blob_s3]`); a domain's own store needs a key this service does not hold, so its messages answer as unavailable.
+    // The mail: the platform blob store (a filesystem directory, or the S3 bucket of `[blob_s3]`). A domain's own S3 store or pool needs a key this service does not hold: with `[blob_api]` its bodies are read and
+    // written through the IMAP service, else its messages answer as unavailable.
     let blobs: Arc<dyn BlobStore> = match &cfg.blob_s3 {
         Some(s3) => Arc::new(rusty_s3::platform_store(s3, &FileSecretSource::new())?),
         None => Arc::new(FsBlobStore::open(&cfg.blob_dir).await?),
     };
     let stores_dir = cfg.blob_dir.parent().map_or_else(|| std::path::PathBuf::from("stores"), |p| p.join("stores"));
-    let opener = Arc::new(KindOpener::new().with_fs(Arc::new(FsStoreOpener::new(stores_dir))));
+    let mut opener = KindOpener::new().with_fs(Arc::new(FsStoreOpener::new(stores_dir)));
+    if let Some((api, address)) = cfg.blob_api.as_ref().and_then(|b| b.address.as_deref().map(|a| (b, a))) {
+        let remote = Arc::new(crate::remote_blobs::RemoteStores::new(address, &api.token_file, usize::try_from(cfg.max_message_bytes).unwrap_or(usize::MAX))?);
+        opener = opener.with_s3(remote.clone()).with_pool(remote);
+    }
+    let opener = Arc::new(opener);
     let stores: Arc<dyn BlobRouter> = Arc::new(BlobStores::new(blobs.clone(), repos.blob_stores.clone(), opener));
     let limits = MailboxLimits { max_message_bytes: usize::try_from(cfg.max_message_bytes).unwrap_or(usize::MAX), quota_bytes: None };
     let limits_max = limits.max_message_bytes;

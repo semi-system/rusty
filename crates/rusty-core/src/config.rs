@@ -14,6 +14,7 @@ use crate::{Error, Result};
 pub use crate::config_role::{Role, UNUSED_BLOB_DIR};
 pub use crate::config_admin::{valid_origin, AdminConfig};
 pub use crate::config_acme::AcmeConfig;
+pub use crate::config_blob_api::BlobApiConfig;
 pub use crate::config_dav::DavConfig;
 pub use crate::config_webmail::WebmailConfig;
 pub use crate::config_dns::DnsConfig;
@@ -135,6 +136,9 @@ pub struct StartupConfig {
     /// `[acme]`: the certificate service of the host names; the acme role only.
     #[serde(default)]
     pub acme: Option<AcmeConfig>,
+    /// `[blob_api]`: the webmail's way to the blob stores of domains, through the IMAP service.
+    #[serde(default)]
+    pub blob_api: Option<BlobApiConfig>,
     /// `[dns]`: the authoritative name server; the dns role only.
     #[serde(default)]
     pub dns: Option<DnsConfig>,
@@ -285,6 +289,9 @@ impl StartupConfig {
         }
         if let Some(m) = &self.metrics {
             m.validate()?;
+        }
+        if let Some(b) = &self.blob_api {
+            b.validate()?;
         }
         self.limits.validate()
     }
@@ -457,6 +464,7 @@ impl StartupConfig {
             dav: None,
             dns: None,
             acme: None,
+            blob_api: None,
         }
     }
 }

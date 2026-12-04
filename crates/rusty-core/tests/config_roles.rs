@@ -24,6 +24,7 @@ const SECTIONS: &[(&str, &str)] = &[
     ("valkey", "[valkey]\nhost = \"kv.internal\"\nport = 6379\ntls = true\nusername = \"rusty\"\npassword_file = \"/run/secrets/kv\"\n"),
     ("sealing", "[sealing]\npublic_key = \"rusty-seal-v1:0000000000000000000000000000000000000000000000000000000000000001\"\n"),
     ("unsealing", "[unsealing]\nkey_files = [\"/etc/rusty/unseal.key\"]\n"),
+    ("blob_api", "[blob_api]\naddress = \"imap:8095\"\ntoken_file = \"/run/secrets/blob_token\"\n"),
     ("blob_s3", "[blob_s3]
 endpoint = \"http://10.0.0.5:9000\"
 region = \"us-east-1\"
@@ -58,11 +59,11 @@ fn allowed(role: Role) -> &'static [&'static str] {
     match role {
         Role::SmtpIn => &["hostname", "log_level", "log_format", "store", "limits", "metrics", "blob_dir", "blob_s3", "unsealing", "max_message_bytes", "tls", "smtp", "filter", "resolver"],
         Role::Submission => &["hostname", "log_level", "log_format", "store", "limits", "metrics", "blob_dir", "blob_s3", "unsealing", "max_message_bytes", "tls", "smtp", "outbound", "valkey"],
-        Role::Imap => &["hostname", "log_level", "log_format", "store", "limits", "metrics", "blob_dir", "blob_s3", "unsealing", "max_message_bytes", "tls", "imap", "valkey"],
+        Role::Imap => &["hostname", "log_level", "log_format", "store", "limits", "metrics", "blob_dir", "blob_s3", "unsealing", "max_message_bytes", "tls", "imap", "valkey", "blob_api"],
         Role::Outbound => &["hostname", "log_level", "log_format", "store", "limits", "metrics", "blob_dir", "blob_s3", "outbound", "unsealing", "dns_check"],
         Role::Gc => &["hostname", "log_level", "log_format", "store", "limits", "metrics", "blob_dir", "blob_s3", "unsealing", "gc_grace_seconds", "dns_check"],
         Role::Admin => &["hostname", "log_level", "log_format", "store", "limits", "metrics", "tls", "valkey", "sealing", "admin"],
-        Role::Webmail => &["hostname", "log_level", "log_format", "store", "limits", "metrics", "blob_dir", "blob_s3", "unsealing", "max_message_bytes", "tls", "valkey", "webmail"],
+        Role::Webmail => &["hostname", "log_level", "log_format", "store", "limits", "metrics", "blob_dir", "blob_s3", "unsealing", "max_message_bytes", "tls", "valkey", "webmail", "blob_api"],
         Role::Dav => &["hostname", "log_level", "log_format", "store", "limits", "metrics", "tls", "valkey", "dav"],
         Role::Dns => &["hostname", "log_level", "log_format", "store", "limits", "metrics", "dns"],
         Role::Acme => &["hostname", "log_level", "log_format", "store", "limits", "metrics", "sealing", "acme"],

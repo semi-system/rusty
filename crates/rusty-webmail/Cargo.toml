@@ -18,6 +18,7 @@ rusty-seal = { path = "../rusty-seal" }
 rusty-sieve = { path = "../rusty-sieve" }
 rusty-dav = { path = "../rusty-dav" }
 rusty-s3 = { path = "../rusty-s3" }
+async-trait.workspace = true
 tokio-util = { workspace = true }
 tracing.workspace = true
 serde.workspace = true

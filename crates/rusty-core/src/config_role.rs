@@ -80,11 +80,11 @@ impl Role {
         match self {
             Role::SmtpIn => &["blob_dir", "blob_s3", "unsealing", "max_message_bytes", "tls", "smtp", "filter", "resolver"],
             Role::Submission => &["blob_dir", "blob_s3", "unsealing", "max_message_bytes", "tls", "smtp", "outbound", "valkey"],
-            Role::Imap => &["blob_dir", "blob_s3", "unsealing", "max_message_bytes", "tls", "imap", "valkey"],
+            Role::Imap => &["blob_dir", "blob_s3", "unsealing", "max_message_bytes", "tls", "imap", "valkey", "blob_api"],
             Role::Outbound => &["blob_dir", "blob_s3", "outbound", "unsealing", "dns_check"],
             Role::Gc => &["blob_dir", "blob_s3", "unsealing", "gc_grace_seconds", "dns_check"],
             Role::Admin => &["tls", "valkey", "sealing", "admin"],
-            Role::Webmail => &["blob_dir", "blob_s3", "unsealing", "max_message_bytes", "tls", "valkey", "webmail"],
+            Role::Webmail => &["blob_dir", "blob_s3", "unsealing", "max_message_bytes", "tls", "valkey", "webmail", "blob_api"],
             Role::Dav => &["tls", "valkey", "dav"],
             Role::Dns => &["dns"],
             Role::Acme => &["sealing", "acme"],
@@ -98,9 +98,9 @@ impl Role {
 
 /// Every top-level key of the schema. Only these are named in a refusal: a key that is not one of them is
 /// reported as unknown, so nothing the operator typed (or pasted by mistake) is echoed.
-const SCHEMA_KEYS: [&str; 25] = [
+const SCHEMA_KEYS: [&str; 26] = [
     "blob_dir", "blob_s3", "filter", "resolver", "metrics", "log_level", "log_format", "hostname", "max_message_bytes", "gc_grace_seconds", "store", "tls", "smtp", "imap", "outbound",
-    "limits", "dns_check", "valkey", "sealing", "unsealing", "admin", "webmail", "dav", "dns", "acme",
+    "limits", "dns_check", "valkey", "sealing", "unsealing", "admin", "webmail", "dav", "dns", "acme", "blob_api",
 ];
 
 fn shown(key: &str) -> &'static str {

@@ -101,6 +101,12 @@ make_sealing_key() {
   echo "prepare secrets: a sealing key was made: $dir/unseal.key. It is the key that opens the tenants' stored credentials: keep a copy somewhere else (without it they cannot be read)." >&2
 }
 
+# The token of the internal blob API (webmail to IMAP): made once.
+make_blob_token() {
+  mkdir -p "$STATE_DIR/secrets"; chmod 0700 "$STATE_DIR/secrets"
+  [ -s "$STATE_DIR/secrets/blob_token" ] || ( umask 077; od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$STATE_DIR/secrets/blob_token" )
+}
+
 # The key of the second factor of the webmail (docs/design-2fa.md): a key pair of its own, made once; only the webmail holds it. It is not the sealing key of the outbound service.
 make_totp_key() {
   local dir="$STATE_DIR/keys" tmp uid
@@ -132,6 +138,13 @@ blk_store() { # ROLE
 blk_blob() {
   printf '[blob_s3]\nendpoint = "%s"\nregion = "%s"\nbucket = "%s"\npath_style = true\naccess_key_file = "/run/secrets/s3_access"\nsecret_key_file = "/run/secrets/s3_secret"\n\n' "$S3_ENDPOINT" "$S3_REGION" "$S3_BUCKET"
 }
+# The webmail reads and writes the bodies of a domain's own store through the IMAP service (it has no unsealing key): the same token on both sides.
+blk_blob_api_serve() { [ -z "$WEBMAIL_HOST" ] || printf '[blob_api]
+listen = "0.0.0.0:8095"
+token_file = "/run/secrets/blob_token"
+allowed_hosts = ["tasks.webmail", "webmail"]
+
+'; }
 blk_unseal() { printf '[unsealing]\nkey_files = ["/etc/rusty-keys/unseal.key"]\n\n'; }
 blk_tls() { printf '[tls]\ncert_file = "/etc/rusty-tls/cert.pem"\nkey_file = "/etc/rusty-tls/key.pem"\n\n'; }
 blk_metrics() { printf '[metrics]\nlisten = "0.0.0.0:9100"\nallowed_hosts = ["tasks.admin", "admin"]\n\n'; }
@@ -149,7 +162,7 @@ head_common() {
 
 conf_smtp_in() { head_common; printf '[smtp]\nlisten_25 = "0.0.0.0:2525"\nproxy_protocol = true\ntrusted_proxies = ["127.0.0.1/32"]\ntrusted_proxy_hosts = ["tasks.edge", "edge"]\n\n'; blk_tls; blk_unseal; blk_blob; blk_filter; blk_store smtp_in; blk_limits smtp-in; blk_metrics; }
 conf_submission() { head_common; printf '[smtp]\nlisten_587 = "0.0.0.0:5587"\nlisten_465 = "0.0.0.0:4465"\nproxy_protocol = true\ntrusted_proxies = ["127.0.0.1/32"]\ntrusted_proxy_hosts = ["tasks.edge", "edge"]\n\n[outbound]\npublic_ips = ["%s"]\n\n' "$(manager_public_ip)"; blk_tls; blk_unseal; blk_blob; blk_valkey submission; blk_store submission; blk_limits submission; blk_metrics; }
-conf_imap() { head_common; printf '[imap]\nlisten_143 = "0.0.0.0:1143"\nlisten_993 = "0.0.0.0:1993"\nlisten_110 = "0.0.0.0:1110"\nlisten_995 = "0.0.0.0:1995"\nproxy_protocol = true\ntrusted_proxies = ["127.0.0.1/32"]\ntrusted_proxy_hosts = ["tasks.edge", "edge"]\n\n'; blk_tls; blk_unseal; blk_blob; blk_valkey imap; blk_store imap; blk_metrics; }
+conf_imap() { head_common; printf '[imap]\nlisten_143 = "0.0.0.0:1143"\nlisten_993 = "0.0.0.0:1993"\nlisten_110 = "0.0.0.0:1110"\nlisten_995 = "0.0.0.0:1995"\nproxy_protocol = true\ntrusted_proxies = ["127.0.0.1/32"]\ntrusted_proxy_hosts = ["tasks.edge", "edge"]\n\n'; blk_tls; blk_unseal; blk_blob; blk_blob_api_serve; blk_valkey imap; blk_store imap; blk_metrics; }
 conf_outbound() { head_common; printf '[outbound]\ndkim_dir = "/var/lib/rusty/dkim"\npublic_ips = ["%s"]\n\n' "$(manager_public_ip)"; blk_unseal; blk_blob; blk_store outbound; blk_metrics; }
 conf_gc() { head_common; printf 'gc_grace_seconds = 604800\n\n[dns_check]\nenabled = true\n\n'; blk_unseal; blk_blob; blk_store gc; blk_metrics; }
 conf_admin() {
@@ -185,6 +198,11 @@ conf_webmail() {
   # The pilot is reached on its own port and the browser's Origin carries it (the same as for the admin web).
   [ "$EDGE" != prost-pilot ] || printf 'extra_origins = ["https://%s:%s"]\n' "$WEBMAIL_HOST" "$(edge_port 443)"
   printf '\n'
+  printf '[blob_api]
+address = "imap:8095"
+token_file = "/run/secrets/blob_token"
+
+'
   blk_blob; blk_valkey webmail; blk_store webmail
 }
 # The calendar and contacts service (docs/design-caldav-carddav.md), DAV=1: behind the edge only, which ends TLS and sends the PROXY header. It holds no key and no mail (no blob store, no sealed secret): its
@@ -435,6 +453,7 @@ cmd_prepare_secrets() {
   ensure_secret s3_secret "$S3_SECRET_KEY_FILE"
   ensure_secret unseal_key "$STATE_DIR/keys/unseal.key"
   [ -z "$WEBMAIL_HOST" ] || { make_totp_key; ensure_secret webmail_totp "$STATE_DIR/keys/webmail_totp.key"; }
+  [ -z "$WEBMAIL_HOST" ] || { make_blob_token; ensure_secret blob_token "$STATE_DIR/secrets/blob_token"; }
   ensure_secret tls_cert "$STATE_DIR/tls/mail.crt"
   ensure_secret tls_key "$STATE_DIR/tls/mail.key"
   if [ "$TLS_MODE" = self ] && haproxy_is_edge; then
@@ -504,7 +523,7 @@ load_names() {
   need_s="${SERVICE_ROLES[*]/#/pg_} s3_access s3_secret unseal_key tls_cert tls_key"
   { [ "$TLS_MODE" != self ] || ! haproxy_is_edge; } || need_s="$need_s edge_mail_pem edge_admin_pem"
   { [ -z "$WEBMAIL_OWN_HOST" ] || [ "$TLS_MODE" != self ] || ! haproxy_is_edge; } || need_s="$need_s edge_webmail_pem"
-  [ -z "$WEBMAIL_HOST" ] || need_s="$need_s webmail_totp"
+  [ -z "$WEBMAIL_HOST" ] || need_s="$need_s webmail_totp blob_token"
   [ "$DB_IN_STACK" != 1 ] || need_s="$need_s pg_postgres db_server_crt db_server_key"
   need_c="smtp_in submission imap outbound gc admin ${WEBMAIL_HOST:+webmail} $([ "$DAV" != 1 ] || echo "dav ")$([ "$ACME_HOSTS" != 1 ] || echo "acme ")$(! hosts_served || echo "certs ")${DNS_NAME_SERVERS:+dns }migrate"
   ! haproxy_is_edge || need_c="$need_c haproxy"
@@ -522,7 +541,7 @@ load_names() {
   [ -n "$DB_CA" ] || unset 'CONFIG_NAME[db_ca]'
   if [ "$TLS_MODE" != self ] || ! haproxy_is_edge; then unset 'SECRET_NAME[edge_mail_pem]' 'SECRET_NAME[edge_admin_pem]'; fi
   if [ -z "$WEBMAIL_OWN_HOST" ] || [ "$TLS_MODE" != self ] || ! haproxy_is_edge; then unset 'SECRET_NAME[edge_webmail_pem]'; fi
-  [ -n "$WEBMAIL_HOST" ] || unset 'SECRET_NAME[webmail_totp]'
+  [ -n "$WEBMAIL_HOST" ] || unset 'SECRET_NAME[webmail_totp]' 'SECRET_NAME[blob_token]'
   haproxy_is_edge || unset 'CONFIG_NAME[haproxy]'
   if [ "$DB_IN_STACK" != 1 ]; then unset 'SECRET_NAME[pg_postgres]' 'SECRET_NAME[db_server_crt]' 'SECRET_NAME[db_server_key]' 'CONFIG_NAME[pg_hba]'; fi
 }
@@ -563,6 +582,7 @@ gen_rusty_service() { # NAME ROLE-OF-DB NETWORKS(space) [TLS] [UNSEAL] [CONSTRAI
   if [ "$name" != admin ] && [ "$name" != dav ] && [ "$name" != acme ]; then y_secret s3_access; y_secret s3_secret; fi
   if [ "$unseal" = 1 ]; then y_secret unseal_key /etc/rusty-keys/unseal.key; fi
   case "$name" in webmail) y_secret webmail_totp /etc/rusty-keys/totp.key ;; admin) [ -z "$WEBMAIL_HOST" ] || y_secret webmail_totp /etc/rusty-keys/totp.key ;; esac
+  case "$name" in webmail|imap) [ -z "$WEBMAIL_HOST" ] || y_secret blob_token ;; esac
   if [ "$tls" = 1 ]; then y_secret tls_cert /etc/rusty-tls/cert.pem; y_secret tls_key /etc/rusty-tls/key.pem; fi
   if [ "$kv" = 1 ]; then y_secret "kv_$name"; fi
   printf '    configs:\n'
