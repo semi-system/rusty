@@ -74,6 +74,9 @@ export interface OutboxItem {
   created: number;
   finished: number | null;
 }
+/** A file of a message being written: a new one with its bytes (base64), or one a message of the person already has. */
+export type FileRef = { message: number; part: number } | { name: string; content_type: string; data: string };
+
 export interface Draft {
   to: string[];
   cc: string[];
@@ -81,6 +84,7 @@ export interface Draft {
   subject: string;
   text: string;
   in_reply_to?: string;
+  attachments?: FileRef[];
   /// The draft this was made from; it is removed when the message is queued.
   draft_id?: number;
 }

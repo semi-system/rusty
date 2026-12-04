@@ -294,9 +294,9 @@ async fn a_send_needs_the_token_and_refuses_what_could_add_a_header_or_has_no_re
         let res = s.post(r.addr, "/api/v1/send", bad.clone()).await;
         assert_eq!((res.status, res.json()["error"].clone()), (400, serde_json::json!(code)), "{bad}: {}", res.text());
     }
-    // A message over the size limit.
-    let big = "x".repeat(2 << 20);
-    assert_eq!(s.post(r.addr, "/api/v1/send", serde_json::json!({ "to": ["bob@one.test"], "text": big })).await.status, 413);
+    // Files over their limit together (15 MiB of bytes; the request itself is within the route's own limit).
+    let big = "QUFB".repeat((15 << 20) / 3 + 1);
+    assert_eq!(s.post(r.addr, "/api/v1/send", serde_json::json!({ "to": ["bob@one.test"], "attachments": [{ "name": "big", "data": big }] })).await.status, 413);
     assert_eq!(s.get(r.addr, "/api/v1/outbox").await["items"].as_array().unwrap().len(), 0, "nothing of that was queued");
     // The outbox of one account holds at most fifty waiting messages.
     for _ in 0..50 {
@@ -772,4 +772,35 @@ async fn an_event_is_changed_in_the_fields_given_and_removed_by_its_owner_and_a_
     let items = listed.json()["items"].as_array().unwrap().clone();
     assert_eq!(items.len(), 1, "only the zoned event is left: {items:?}");
     assert_eq!(items[0]["recurring"], false);
+}
+
+#[tokio::test]
+async fn a_file_is_uploaded_once_then_named_by_the_draft_that_has_it_and_never_by_another_account() {
+    let r = rig().await;
+    let s = alice(&r).await;
+    // Larger than the limit of the other routes (64 KiB).
+    let data = "QUJD".repeat(30_000);
+    let first = s.post(r.addr, "/api/v1/drafts", serde_json::json!({ "subject": "files", "attachments": [{ "name": "abc.bin", "content_type": "application/x-abc", "data": data }] })).await;
+    assert_eq!(first.status, 200, "{}", first.text());
+    let id = first.json()["id"].as_i64().unwrap();
+    let m = s.get(r.addr, &format!("/api/v1/messages/{id}")).await;
+    assert_eq!((m["attachments"][0]["name"].clone(), m["attachments"][0]["content_type"].clone()), (serde_json::json!("abc.bin"), serde_json::json!("application/x-abc")));
+    // Saved again by naming it: the old draft goes, the file is in the new one.
+    let second = s.post(r.addr, "/api/v1/drafts", serde_json::json!({ "id": id, "subject": "files", "attachments": [{ "message": id, "part": 0 }] })).await;
+    assert_eq!(second.status, 200, "{}", second.text());
+    let id2 = second.json()["id"].as_i64().unwrap();
+    assert_eq!(s.get(r.addr, &format!("/api/v1/messages/{id2}")).await["attachments"][0]["name"], serde_json::json!("abc.bin"));
+    // Bob cannot take Alice's file; a part that is not there and a reference mixed with bytes are refused.
+    let (bob_cookie, bob_csrf) = sign_in(r.addr, "bob@one.test", "another-long-password-2").await;
+    let bob = Session { cookie: bob_cookie, csrf: bob_csrf };
+    let steal = bob.post(r.addr, "/api/v1/send", serde_json::json!({ "to": ["bob@one.test"], "attachments": [{ "message": id2, "part": 0 }] })).await;
+    assert_eq!(steal.status, 404, "{}", steal.text());
+    for (bad, status) in [(serde_json::json!([{ "message": id2, "part": 7 }]), 404), (serde_json::json!([{ "message": id2, "part": 0, "data": "QUJD" }]), 400), (serde_json::json!([{ "name": "x", "data": "not base64!" }]), 400)] {
+        assert_eq!(s.post(r.addr, "/api/v1/send", serde_json::json!({ "to": ["bob@one.test"], "attachments": bad })).await.status, status, "{bad}");
+    }
+    let sent = s.post(r.addr, "/api/v1/send", serde_json::json!({ "to": ["bob@one.test"], "text": "here", "draft_id": id2, "attachments": [{ "message": id2, "part": 0 }] })).await;
+    assert_eq!(sent.status, 202, "{}", sent.text());
+    // The other routes keep their small limit.
+    assert_eq!(s.post(r.addr, "/api/v1/messages/actions", serde_json::json!({ "ids": [1], "action": "x".repeat(80_000) })).await.status, 413);
+    r.stop.cancel();
 }

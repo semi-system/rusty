@@ -4,6 +4,8 @@
 
 use std::sync::Arc;
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use bytes::Bytes;
 use rusty_core::Error;
 use rusty_http::{handler, Method, Request, Response, Router};
@@ -11,11 +13,69 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::{error, WebmailApp};
 use crate::compose::{self, Draft, Invalid};
+use crate::mail;
 
 const OUTBOX_PAGE: i64 = 50;
 
 fn json<T: Serialize>(status: u16, v: &T) -> Response {
     Response::json(status, v).with_header("cache-control", "no-store")
+}
+
+/// One file of the message in a request: either a new one with its bytes, or one a message of the person already has (a saved draft, or the message being forwarded).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileBody {
+    message: Option<i64>,
+    part: Option<usize>,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    content_type: String,
+    /// The bytes in base64.
+    data: Option<String>,
+}
+
+/// The largest request that sends or saves a message: the files in base64 and the text.
+const MAX_UPLOAD: usize = 22 * 1024 * 1024;
+/// How many such requests are handled at once.
+const UPLOADS_AT_ONCE: usize = 4;
+
+/// The bytes of every file of a request, in its order. A message is looked for in the mailbox of the account alone.
+async fn files(app: &WebmailApp, account: rusty_core::AccountId, list: Vec<FileBody>) -> Result<Vec<compose::Attached>, Response> {
+    if list.len() > compose::MAX_ATTACHMENTS {
+        return Err(error(400, "bad_attachment"));
+    }
+    let mut out = Vec::with_capacity(list.len());
+    let mut total = 0usize;
+    let mut read: Option<(i64, Bytes)> = None;
+    for f in list {
+        let attached = match (f.message, f.part, f.data) {
+            (None, None, Some(data)) => {
+                let bytes = STANDARD.decode(data.as_bytes()).map_err(|_| error(400, "bad_attachment"))?;
+                compose::Attached { name: f.name, content_type: f.content_type, bytes }
+            }
+            (Some(id), Some(part), None) => {
+                if read.as_ref().is_none_or(|(had, _)| *had != id) {
+                    let mb = app.hub.open_for(account).await.map_err(|_| error(503, "busy"))?;
+                    let raw = match mb.get_raw(rusty_core::MessageId(id)).await {
+                        Ok(r) => r,
+                        Err(Error::NotFound(_)) => return Err(error(404, "not_found")),
+                        Err(_) => return Err(error(503, "busy")),
+                    };
+                    read = Some((id, raw));
+                }
+                let Some((a, bytes)) = read.as_ref().and_then(|(_, raw)| mail::attachment(raw, part)) else { return Err(error(404, "not_found")) };
+                compose::Attached { name: a.name.unwrap_or_default(), content_type: a.content_type, bytes }
+            }
+            _ => return Err(error(400, "bad_attachment")),
+        };
+        total = total.saturating_add(attached.bytes.len());
+        if total > compose::MAX_ATTACHED_BYTES {
+            return Err(error(413, "too_large"));
+        }
+        out.push(attached);
+    }
+    Ok(out)
 }
 
 #[derive(Deserialize)]
@@ -32,6 +92,8 @@ struct SendBody {
     #[serde(default)]
     text: String,
     in_reply_to: Option<String>,
+    #[serde(default)]
+    attachments: Vec<FileBody>,
     /// The draft this message was made from: it is removed once the message is queued.
     draft_id: Option<i64>,
 }
@@ -49,13 +111,18 @@ async fn send(app: &WebmailApp, req: Request) -> Response {
     };
     let Ok(b) = serde_json::from_slice::<SendBody>(&req.body) else { return error(400, "invalid") };
     let draft_id = b.draft_id;
-    let draft = Draft { to: b.to, cc: b.cc, bcc: b.bcc, subject: b.subject, text: b.text, in_reply_to: b.in_reply_to };
+    let attachments = match files(app, session.account_id(), b.attachments).await {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let draft = Draft { to: b.to, cc: b.cc, bcc: b.bcc, subject: b.subject, text: b.text, in_reply_to: b.in_reply_to, attachments };
     let composed = match compose::build(&session.address, &draft, compose::now()) {
         Ok(c) => c,
         Err(Invalid::NoRecipient) => return error(400, "no_recipient"),
         Err(Invalid::TooManyRecipients) => return error(400, "too_many_recipients"),
         Err(Invalid::Address) => return error(400, "bad_address"),
         Err(Invalid::Subject | Invalid::Reference) => return error(400, "invalid"),
+        Err(Invalid::Attachments) => return error(413, "too_large"),
     };
     if composed.bytes.len() > app.max_message_bytes {
         return error(413, "too_large");
@@ -139,8 +206,17 @@ pub fn routes(app: Arc<WebmailApp>, router: Router) -> Router {
             }))
         }};
     }
-    let router = route!(router, Method::Post, "/api/v1/send", send);
-    let router = route!(router, Method::Post, "/api/v1/drafts", save_draft);
+    macro_rules! upload {
+        ($router:expr, $path:expr, $f:ident) => {{
+            let a = app.clone();
+            $router.route_upload(Method::Post, $path, handler(move |r: Request| {
+                let a = a.clone();
+                async move { $f(&a, r).await }
+            }), MAX_UPLOAD, UPLOADS_AT_ONCE)
+        }};
+    }
+    let router = upload!(router, "/api/v1/send", send);
+    let router = upload!(router, "/api/v1/drafts", save_draft);
     let router = route!(router, Method::Get, "/api/v1/outbox", outbox);
     route!(router, Method::Delete, "/api/v1/outbox/{id}", discard)
 }
@@ -177,6 +253,8 @@ struct DraftBody {
     #[serde(default)]
     text: String,
     in_reply_to: Option<String>,
+    #[serde(default)]
+    attachments: Vec<FileBody>,
 }
 
 /// `POST /api/v1/drafts`: keep what is typed in the Drafts folder (replacing the draft `id` when there is one); answers the id of the new draft.
@@ -187,13 +265,18 @@ async fn save_draft(app: &WebmailApp, req: Request) -> Response {
     };
     let Ok(b) = serde_json::from_slice::<DraftBody>(&req.body) else { return error(400, "invalid") };
     let replaces = b.id;
-    let draft = Draft { to: b.to, cc: b.cc, bcc: b.bcc, subject: b.subject, text: b.text, in_reply_to: b.in_reply_to };
+    let attachments = match files(app, session.account_id(), b.attachments).await {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let draft = Draft { to: b.to, cc: b.cc, bcc: b.bcc, subject: b.subject, text: b.text, in_reply_to: b.in_reply_to, attachments };
     let composed = match compose::build_draft(&session.address, &draft, compose::now()) {
         Ok(c) => c,
         Err(Invalid::NoRecipient) => return error(400, "no_recipient"),
         Err(Invalid::TooManyRecipients) => return error(400, "too_many_recipients"),
         Err(Invalid::Address) => return error(400, "bad_address"),
         Err(Invalid::Subject | Invalid::Reference) => return error(400, "invalid"),
+        Err(Invalid::Attachments) => return error(413, "too_large"),
     };
     if composed.bytes.len() > app.max_message_bytes {
         return error(413, "too_large");

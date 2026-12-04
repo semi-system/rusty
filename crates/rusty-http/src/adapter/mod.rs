@@ -62,6 +62,9 @@ async fn respond(core: &Core, peer: PeerInfo, served: &AtomicU32, req: hyper::Re
     to_hyper(core, resp, force_close || n >= core.limits.max_requests_per_connection)
 }
 
+/// The longest a request body may take to arrive.
+const UPLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
 fn method_of(m: &hyper::Method) -> Option<Method> {
     match m.as_str() {
         "GET" => Some(Method::Get),
@@ -96,7 +99,7 @@ async fn build(core: &Core, peer: PeerInfo, req: hyper::Request<Incoming>) -> (R
         Some(rest) if core.limits.allow_trailing_slash && !rest.is_empty() && !rest.ends_with('/') => rest,
         _ => path,
     };
-    let (handler, params) = match core.refusal(core.find(method, route_path)) {
+    let (handler, params, upload) = match core.refusal(core.find(method, route_path)) {
         Ok(x) => x,
         Err(resp) => return (resp, true),
     };
@@ -106,14 +109,23 @@ async fn build(core: &Core, peer: PeerInfo, req: hyper::Request<Incoming>) -> (R
             headers.push(name.as_str().to_owned(), v.to_owned());
         }
     }
-    let max = core.limits.max_body_bytes;
     let declared = headers.get("content-length").and_then(|v| v.parse::<u64>().ok());
+    // A route for uploads: its own limit, a bounded number at once (held until the handler has answered), and a time limit on receiving, so that a slow sender does not keep a place.
+    let large = upload.filter(|_| declared.is_none_or(|n| n > core.limits.max_body_bytes as u64));
+    let (max, _place) = match &large {
+        Some(u) => match u.permits.clone().try_acquire_owned() {
+            Ok(p) => (u.max_bytes, Some(p)),
+            Err(_) => return (core.error(503, "busy"), true),
+        },
+        None => (core.limits.max_body_bytes, None),
+    };
     if declared.is_some_and(|n| n > max as u64) {
         return (core.error(413, "too_large"), true);
     }
-    let body = match Limited::new(body, max).collect().await {
-        Ok(c) => c.to_bytes(),
-        Err(_) => return (core.error(413, "too_large"), true),
+    let body = match tokio::time::timeout(UPLOAD_TIMEOUT, Limited::new(body, max).collect()).await {
+        Ok(Ok(c)) => c.to_bytes(),
+        Ok(Err(_)) => return (core.error(413, "too_large"), true),
+        Err(_) => return (core.error(408, "too_slow"), true),
     };
     let request = Request { method, path: path.to_owned(), query: query.map(str::to_owned), headers, body, peer, params: Params(params.0) };
     (core.run(handler, request).await, false)

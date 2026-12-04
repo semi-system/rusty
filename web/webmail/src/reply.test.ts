@@ -40,13 +40,13 @@ describe('answering and forwarding', () => {
     expect(replyStart(own, 'alice@one.test', '', true)).toMatchObject({ to: 'bob@one.test', cc: 'carol@one.test', subject: 'Re: Lunch' });
   });
 
-  it('forwards with the heading lines and the text, and says when attachments stay behind', () => {
+  it('forwards with the heading lines, the text and the attachments', () => {
     const f = forwardStart(m, '');
     expect(f).toMatchObject({ to: '', subject: 'Fwd: Lunch' });
     expect(f.text).toContain('From: "Lovelace, Ada" <ada@one.test>');
     expect(f.text).toContain('Noon?');
     expect(f.inReplyTo).toBeUndefined();
-    expect(f.warning).toBeUndefined();
-    expect(forwardStart({ ...m, attachments: [{ name: 'a.pdf', content_type: 'application/pdf', size: 1 }] }, '').warning).toBeTruthy();
+    expect(f.files).toBeUndefined();
+    expect(forwardStart({ ...m, attachments: [{ name: 'a.pdf', content_type: 'application/pdf', size: 1 }] }, '').files).toMatchObject([{ name: 'a.pdf', ref: { message: 2, part: 0 } }]);
   });
 });

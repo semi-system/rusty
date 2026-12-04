@@ -347,6 +347,23 @@ describe('the webmail page', () => {
     vi.unstubAllGlobals();
   });
 
+  it('attaches a picked file, sends its bytes once and then names it from the draft that has it', async () => {
+    const saveDraft = vi.fn().mockResolvedValue({ id: 77 });
+    const a = signedIn({ saveDraft });
+    render(() => <App api={a} />);
+    fireEvent.click(await screen.findByText(en['compose.new']));
+    fireEvent.input(await screen.findByLabelText(en['compose.to']), { target: { value: 'bob@one.test' } });
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(['hello'], 'note.txt', { type: 'text/plain' })] } });
+    expect(await screen.findByText('note.txt')).toBeTruthy();
+    fireEvent.click(screen.getByText(en['compose.save']));
+    await screen.findByText(en['compose.saved']);
+    expect(saveDraft).toHaveBeenCalledWith(expect.objectContaining({ attachments: [{ name: 'note.txt', content_type: 'text/plain', data: 'aGVsbG8=' }] }), undefined);
+    await waitFor(() => expect((screen.getByText(en['compose.send']) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByText(en['compose.send']));
+    await waitFor(() => expect(a.send).toHaveBeenCalledWith(expect.objectContaining({ draft_id: 77, attachments: [{ message: 77, part: 0 }] })));
+  });
+
   it('forwards the open message to nobody yet, under a subject of its own', async () => {
     render(() => <App api={signedIn()} />);
     fireEvent.click(await screen.findByText('Lunch'));
