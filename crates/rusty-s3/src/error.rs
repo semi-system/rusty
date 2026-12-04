@@ -58,7 +58,7 @@ impl From<S3Fail> for Error {
         match f {
             S3Fail::NotFound => Error::NotFound("blob".into()),
             f if f.transient() => Error::Busy("blob store unavailable".into()),
-            _ => Error::storage("the blob store refused the request"),
+            other => Error::storage(format!("the blob store refused the request ({})", other.name())),
         }
     }
 }

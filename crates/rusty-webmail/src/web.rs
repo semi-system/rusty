@@ -21,7 +21,7 @@ pub fn assets() -> Vec<Asset> {
 }
 
 /// The page's policy: that of every response of the server, and pictures given as `data:` (a picture the person puts into a message is shown from its bytes before it is sent).
-pub const PAGE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+pub const PAGE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 /// The handler for `Router::fallback`: the static files and the single-page index; `None` when no front end is embedded.
 pub fn handler() -> Option<Arc<dyn Handler>> {
@@ -44,5 +44,14 @@ mod tests {
         }
         assert!(embedded::FILES.iter().any(|(p, _)| *p == "/index.html"), "the index page is embedded");
         assert!(embedded::FILES.iter().all(|(p, _)| !p.ends_with(".map")));
+    }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    /// The page shows a formatted message in a frame of its own origin: a policy without `frame-src` falls back to `default-src 'none'` and the browser blocks it.
+    #[test]
+    fn the_page_may_frame_its_own_formatted_messages() {
+        assert!(super::PAGE_CSP.contains("; frame-src 'self';"));
     }
 }
