@@ -139,6 +139,7 @@ blk_blob() {
   printf '[blob_s3]\nendpoint = "%s"\nregion = "%s"\nbucket = "%s"\npath_style = true\naccess_key_file = "/run/secrets/s3_access"\nsecret_key_file = "/run/secrets/s3_secret"\n\n' "$S3_ENDPOINT" "$S3_REGION" "$S3_BUCKET"
 }
 # The webmail reads and writes the bodies of a domain's own store through the IMAP service (it has no unsealing key): the same token on both sides.
+# The webmail calls `tasks.imap`, not the service address: through the latter the peer IMAP sees is the load balancer, which `allowed_hosts` refuses.
 blk_blob_api_serve() { [ -z "$WEBMAIL_HOST" ] || printf '[blob_api]
 listen = "0.0.0.0:8095"
 token_file = "/run/secrets/blob_token"
@@ -199,7 +200,7 @@ conf_webmail() {
   [ "$EDGE" != prost-pilot ] || printf 'extra_origins = ["https://%s:%s"]\n' "$WEBMAIL_HOST" "$(edge_port 443)"
   printf '\n'
   printf '[blob_api]
-address = "imap:8095"
+address = "tasks.imap:8095"
 token_file = "/run/secrets/blob_token"
 
 '
