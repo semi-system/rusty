@@ -11,6 +11,7 @@ pub mod apppw;
 pub mod health;
 pub mod mail;
 pub mod read;
+pub mod rich;
 pub mod run;
 pub mod filters;
 pub mod second;
