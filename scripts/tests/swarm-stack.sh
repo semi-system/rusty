@@ -315,7 +315,7 @@ grep -qx '  webmail:' "$wp" || fail "webmail: the service is missing"
 grep -q 'public_origin = "https://webmail.example.org"' "$we/webmail.toml" && grep -q '^proxy_protocol = true' "$we/webmail.toml" && grep -qF 'allowed_hosts = ["tasks.edge", "edge"]' "$we/webmail.toml" || fail "webmail: its configuration is not the inventory's"
 grep -q 'url = "postgres://rusty_webmail@' "$we/webmail.toml" || fail "webmail: it does not use its own database role"
 ! grep -qE 'unsealing|\[sealing\]|unseal_key' "$we/webmail.toml" || fail "webmail: it was handed a key"
-grep -qx 'address = "imap:8095"' "$we/webmail.toml" && grep -qx 'listen = "0.0.0.0:8095"' "$we/imap.toml" || fail "webmail: no way to the stores of domains through the IMAP service"
+grep -qx 'address = "tasks.imap:8095"' "$we/webmail.toml" && grep -qx 'listen = "0.0.0.0:8095"' "$we/imap.toml" || fail "webmail: no way to the stores of domains through the IMAP service"
 for svc_ in webmail imap; do awk -v s="  $svc_:" '$0==s{f=1;next} /^  [a-z]/{f=0} f' "$wp" | grep -q 'blob_token' || fail "webmail: $svc_ does not mount the token of the blob API"; done
 ! grep -q blob_api "$tmp/state-external/stack/etc/imap.toml" || fail "a stack without a webmail serves the blob API"
 wsvc="$(awk '/^  webmail:$/{f=1;next} /^  [a-z]/{f=0} f' "$wp")"

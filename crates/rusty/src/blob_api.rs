@@ -30,7 +30,10 @@ fn failed(e: &Error) -> Response {
     match e {
         Error::NotFound(_) => Response::error(404, "not_found"),
         Error::Quota(_) => Response::error(413, "too_large"),
-        _ => Response::error(503, "busy"),
+        _ => {
+            tracing::warn!(service = "blob-api", error = %e, "the store of a domain failed");
+            Response::error(503, "busy")
+        }
     }
 }
 
