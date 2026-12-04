@@ -62,7 +62,7 @@ export const en = {
   'action.delete': 'Delete',
   'action.move': 'Move to…',
   'action.emptyTrash': 'Empty Trash',
-  'compose.new': 'Write',
+  'compose.new': 'New mail',
   'compose.title': 'New message',
   'compose.to': 'To',
   'compose.cc': 'Cc',

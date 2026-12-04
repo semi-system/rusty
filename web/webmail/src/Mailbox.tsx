@@ -9,6 +9,7 @@ import { t, type MessageKey } from './i18n';
 import { Outbox } from './Outbox';
 import { Agenda } from './Agenda';
 import { Settings } from './Settings';
+import { Icon, type IconName } from './Icon';
 
 /** The outbox is not a folder of the server; it is listed next to them. */
 const OUTBOX = -1;
@@ -27,7 +28,21 @@ function folderName(f: Folder): string {
   return key === undefined ? f.name : t(key);
 }
 
-/** The signed-in page: folders on the left, the list of the open folder, the open message or the outbox on the right, and the composer over them. */
+/** The order mail programs list the system folders in; the person's own folders follow. */
+const ORDER = ['inbox', 'drafts', 'sent', 'spam', 'trash', 'archive'];
+
+function ordered(list: Folder[]): Folder[] {
+  const at = (f: Folder) => (ORDER.includes(f.role) ? ORDER.indexOf(f.role) : ORDER.length);
+  return [...list].sort((a, b) => at(a) - at(b));
+}
+
+/** The name of a sender written as `Name <address>`, else the whole of it. */
+const senderName = (from: string) => /^\s*"?([^"<]+?)"?\s*</.exec(from)?.[1] ?? from;
+
+/** The letter shown beside a sender. */
+const initial = (from: string) => (/[\p{L}\p{N}]/u.exec(from)?.[0] ?? '?').toUpperCase();
+
+/** The signed-in page: the bar with the search, the toolbar, then folders, the list of the open folder and the open message (or another page) side by side, and the composer over them. */
 export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => void }> = (props) => {
   const [folders, { refetch: refetchFolders }] = createResource(() => props.api.folders());
   // The signature a new message starts with (the person sets it in Settings; a failure to read it only means none).
@@ -141,7 +156,6 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
     const m = opened();
     if (m !== null) void apply([m.id], action, folder);
   };
-  const bulk = (action: Action, folder?: number) => void apply([...picked()], action, folder);
   const pick = (id: number, on: boolean) => {
     const next = new Set(picked());
     if (on) next.add(id);
@@ -250,68 +264,27 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
     }
   });
 
+  const isMail = () => current() !== OUTBOX && current() !== SETTINGS && current() !== AGENDA;
+  /** What the toolbar acts on: the ticked messages, else the open one. */
+  const targets = () => (picked().size > 0 ? [...picked()] : opened() === null ? [] : [opened()!.id]);
+  const onTargets = (action: Action, folder?: number) => void apply(targets(), action, folder);
+  const page = (id: number, icon: IconName, label: MessageKey) => (
+    <button type="button" class="folder" classList={{ active: current() === id }} aria-current={current() === id ? 'page' : undefined} onClick={() => void open(id)}>
+      <Icon name={icon} />
+      <span class="name">{t(label)}</span>
+    </button>
+  );
+
   return (
     <div class="mailbox" classList={{ reading: opened() !== null }}>
       <header>
-        <strong>{t('app.name')}</strong>
-        <span class="who">{props.address}</span>
-        <button type="button" class="primary" onClick={write}>
-          {t('compose.new')}
-        </button>
-        <button type="button" onClick={props.onSignOut}>
-          {t('signout')}
-        </button>
-      </header>
-      <Show when={notice() !== ''}>
-        <p class="notice" role="status">
-          {notice()}
-        </p>
-      </Show>
-      <Show when={error() !== ''}>
-        <p class="error" role="alert">
-          {error()}
-        </p>
-      </Show>
-      <nav aria-label={t('folders')}>
-        <For each={folders()}>
-          {(f) => (
-            <button type="button" class="folder" classList={{ active: current() === f.id }} aria-current={current() === f.id ? 'page' : undefined} onClick={() => void open(f.id)}>
-              <span>{folderName(f)}</span>
-              <Show when={f.unseen > 0}>
-                <span class="count">{f.unseen}</span>
-              </Show>
-            </button>
-          )}
-        </For>
-        <button type="button" class="folder" classList={{ active: current() === OUTBOX }} aria-current={current() === OUTBOX ? 'page' : undefined} onClick={() => void open(OUTBOX)}>
-          <span>{t('folder.outbox')}</span>
-        </button>
-        <button type="button" class="folder" classList={{ active: current() === AGENDA }} aria-current={current() === AGENDA ? 'page' : undefined} onClick={() => void open(AGENDA)}>
-          <span>{t('folder.agenda')}</span>
-        </button>
-        <button type="button" class="folder" classList={{ active: current() === SETTINGS }} aria-current={current() === SETTINGS ? 'page' : undefined} onClick={() => void open(SETTINGS)}>
-          <span>{t('folder.settings')}</span>
-        </button>
-        <button type="button" class="quiet" onClick={newFolder}>
-          {t('folder.new')}
-        </button>
-        <Show when={own()}>
-          <button type="button" class="quiet" onClick={renameFolder}>
-            {t('folder.rename')}
-          </button>
-          <button type="button" class="quiet" onClick={removeFolder}>
-            {t('folder.delete')}
-          </button>
-        </Show>
-        <Show when={trash() !== undefined}>
-          <button type="button" class="quiet" onClick={() => void emptyTrash()}>
-            {t('action.emptyTrash')}
-          </button>
-        </Show>
-      </nav>
-      <Show when={current() !== OUTBOX && current() !== SETTINGS && current() !== AGENDA} fallback={current() === SETTINGS ? <Settings api={props.api} onSignature={() => void refetchSignature()} /> : current() === AGENDA ? <Agenda api={props.api} /> : <Outbox api={props.api} />}>
-        <section class="list" aria-label={t('folders')}>
+        <strong class="brand">
+          <Icon name="mail" />
+          {t('app.name')}
+        </strong>
+        <Show when={isMail()}>
           <form class="search" role="search" onSubmit={find}>
+            <Icon name="search" />
             <input
               ref={(el) => (searchBox = el)}
               type="search"
@@ -325,38 +298,174 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
               }}
             />
           </form>
-          <Show when={picked().size > 0}>
-            <div class="bulk" role="toolbar" aria-label={t('bulk.title')}>
-              <span>{t('bulk.count', { count: String(picked().size) })}</span>
-              <button type="button" onClick={() => bulk('read')}>
-                {t('action.read')}
+        </Show>
+        <span class="who">
+          <span class="avatar" aria-hidden="true">
+            {initial(props.address)}
+          </span>
+          <span class="address">{props.address}</span>
+        </span>
+        <button type="button" class="out" onClick={props.onSignOut}>
+          {t('signout')}
+        </button>
+      </header>
+      <div class="tools">
+        <button type="button" class="primary write" onClick={write}>
+          <Icon name="compose" />
+          {t('compose.new')}
+        </button>
+        <Show when={isMail()}>
+          <Show when={opened() !== null && picked().size === 0}>
+            <div class="group">
+              <Show when={inDrafts()}>
+                <button type="button" class="primary" onClick={edit}>
+                  <Icon name="drafts" />
+                  {t('action.edit')}
+                </button>
+              </Show>
+              <button type="button" onClick={() => answer(false)}>
+                <Icon name="reply" />
+                {t('action.reply')}
               </button>
-              <button type="button" onClick={() => bulk('unread')}>
-                {t('action.unread')}
+              <button type="button" onClick={() => answer(true)}>
+                <Icon name="replyAll" />
+                {t('action.replyAll')}
               </button>
-              <select aria-label={t('bulk.move')} onChange={(e) => { const v = Number(e.currentTarget.value); e.currentTarget.value = ''; if (v > 0) bulk('move', v); }}>
-                <option value="">{t('action.move')}</option>
-                <For each={(folders() ?? []).filter((f) => f.id !== current())}>{(f) => <option value={f.id}>{folderName(f)}</option>}</For>
-              </select>
-              <button type="button" class="danger" onClick={() => bulk('delete')}>
-                {t('bulk.delete')}
+              <button type="button" onClick={forward}>
+                <Icon name="forward" />
+                {t('action.forward')}
               </button>
             </div>
           </Show>
+          <Show when={targets().length > 0}>
+            <div class="group" role="toolbar" aria-label={t('bulk.title')}>
+              <Show when={picked().size > 0}>
+                <span class="selected">{t('bulk.count', { count: String(picked().size) })}</span>
+              </Show>
+              <Show when={role('archive') && role('archive')!.id !== current()}>
+                <button type="button" onClick={() => onTargets('move', role('archive')!.id)}>
+                  <Icon name="archive" />
+                  {t('action.archive')}
+                </button>
+              </Show>
+              <button type="button" class="danger" onClick={() => onTargets('delete')}>
+                <Icon name="trash" />
+                {t(picked().size > 0 ? 'bulk.delete' : 'action.delete')}
+              </button>
+              <Show when={role('spam')}>
+                {(spam) => (
+                  <button type="button" onClick={() => onTargets('move', spam().id === current() ? role('inbox')!.id : spam().id)}>
+                    <Icon name="spam" />
+                    {t(spam().id === current() ? 'action.notSpam' : 'action.spam')}
+                  </button>
+                )}
+              </Show>
+            </div>
+            <div class="group">
+              <Show
+                when={picked().size === 0 && opened()}
+                fallback={
+                  <>
+                    <button type="button" onClick={() => onTargets('read')}>
+                      <Icon name="mail" />
+                      {t('action.read')}
+                    </button>
+                    <button type="button" onClick={() => onTargets('unread')}>
+                      <Icon name="mail" />
+                      {t('action.unread')}
+                    </button>
+                  </>
+                }
+              >
+                {(m) => (
+                  <>
+                    <button type="button" onClick={() => act(m().flags.seen ? 'unread' : 'read')}>
+                      <Icon name="mail" />
+                      {m().flags.seen ? t('action.unread') : t('action.read')}
+                    </button>
+                    <button type="button" onClick={() => act(m().flags.flagged ? 'unflag' : 'flag')}>
+                      <Icon name="flag" />
+                      {m().flags.flagged ? t('action.unflag') : t('action.flag')}
+                    </button>
+                  </>
+                )}
+              </Show>
+              <select aria-label={t(picked().size > 0 ? 'bulk.move' : 'action.move')} onChange={(e) => { const v = Number(e.currentTarget.value); e.currentTarget.value = ''; if (v > 0) onTargets('move', v); }}>
+                <option value="">{t('action.move')}</option>
+                <For each={ordered(folders() ?? []).filter((f) => f.id !== current())}>{(f) => <option value={f.id}>{folderName(f)}</option>}</For>
+              </select>
+            </div>
+          </Show>
+          <Show when={trash() !== undefined && trash()!.id === current()}>
+            <button type="button" class="danger end" onClick={() => void emptyTrash()}>
+              <Icon name="trash" />
+              {t('action.emptyTrash')}
+            </button>
+          </Show>
+        </Show>
+      </div>
+      <Show when={notice() !== ''}>
+        <p class="notice toast" role="status">
+          {notice()}
+        </p>
+      </Show>
+      <Show when={error() !== ''}>
+        <p class="error toast" role="alert">
+          {error()}
+        </p>
+      </Show>
+      <nav aria-label={t('folders')}>
+        <For each={ordered(folders() ?? [])}>
+          {(f) => (
+            <button type="button" class="folder" classList={{ active: current() === f.id }} aria-current={current() === f.id ? 'page' : undefined} onClick={() => void open(f.id)}>
+              <Icon name={ORDER.includes(f.role) ? (f.role as IconName) : 'folder'} />
+              <span class="name">{folderName(f)}</span>
+              <Show when={f.unseen > 0}>
+                <span class="count">{f.unseen}</span>
+              </Show>
+            </button>
+          )}
+        </For>
+        {page(OUTBOX, 'outbox', 'folder.outbox')}
+        <button type="button" class="quiet" onClick={newFolder}>
+          <Icon name="plus" />
+          {t('folder.new')}
+        </button>
+        <Show when={own()}>
+          <button type="button" class="quiet" onClick={renameFolder}>
+            {t('folder.rename')}
+          </button>
+          <button type="button" class="quiet" onClick={removeFolder}>
+            {t('folder.delete')}
+          </button>
+        </Show>
+        <div class="apps">
+          {page(AGENDA, 'calendar', 'folder.agenda')}
+          {page(SETTINGS, 'settings', 'folder.settings')}
+        </div>
+      </nav>
+      <Show when={isMail()} fallback={current() === SETTINGS ? <Settings api={props.api} onSignature={() => void refetchSignature()} /> : current() === AGENDA ? <Agenda api={props.api} /> : <Outbox api={props.api} />}>
+        <section class="list" aria-label={t('folders')}>
           <Show when={items().length > 0} fallback={<p class="empty">{t(search() === '' ? 'list.empty' : 'search.none')}</p>}>
             <ul>
               <For each={items()}>
                 {(i) => (
-                  <li>
+                  <li classList={{ active: opened()?.id === i.id, unread: !i.flags.seen }}>
                     <input type="checkbox" class="pick" aria-label={t('bulk.pick', { subject: i.subject })} checked={picked().has(i.id)} onChange={(e) => pick(i.id, e.currentTarget.checked)} />
                     <button type="button" class="item" classList={{ unread: !i.flags.seen, active: opened()?.id === i.id }} onClick={() => void read(i.id)}>
+                      <span class="avatar" aria-hidden="true">
+                        {initial(i.from)}
+                      </span>
                       <span class="line">
-                        <span class="from">{i.from}</span>
+                        <span class="from" title={i.from}>{senderName(i.from)}</span>
                         <span class="when">{when(i.date)}</span>
                       </span>
                       <span class="subject">{i.subject === '' ? t('list.nosubject') : i.subject}</span>
                       <Show when={i.flags.flagged}>
-                        <span class="flag">{t('list.flagged')}</span>
+                        <span class="flag">
+                          <Icon name="flag" />
+                          {t('list.flagged')}
+                        </span>
                       </Show>
                     </button>
                   </li>
@@ -371,70 +480,63 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
           </Show>
         </section>
         <article class="reader">
-          <Show when={opened()} fallback={<p class="empty">{t('message.select')}</p>}>
+          <Show
+            when={opened()}
+            fallback={
+              <div class="empty">
+                <Icon name="mail" />
+                <p>{t('message.select')}</p>
+              </div>
+            }
+          >
             {(m) => (
               <>
                 <button type="button" class="quiet back" onClick={() => setOpened(null)}>
                   {t('message.back')}
                 </button>
                 <h2>{m().subject === '' ? t('list.nosubject') : m().subject}</h2>
-                <dl>
-                  <dt>{t('message.from')}</dt>
-                  <dd>{m().from}</dd>
-                  <dt>{t('message.to')}</dt>
-                  <dd>{m().to}</dd>
-                  <Show when={m().cc !== ''}>
-                    <dt>{t('message.cc')}</dt>
-                    <dd>{m().cc}</dd>
-                  </Show>
-                </dl>
-                <div class="actions">
-                  <Show when={inDrafts()}>
-                    <button type="button" class="primary" onClick={edit}>
-                      {t('action.edit')}
+                <div class="sender">
+                  <span class="avatar" aria-hidden="true">
+                    {initial(m().from)}
+                  </span>
+                  <dl>
+                    <dt>{t('message.from')}</dt>
+                    <dd>{m().from}</dd>
+                    <dt>{t('message.to')}</dt>
+                    <dd>{m().to}</dd>
+                    <Show when={m().cc !== ''}>
+                      <dt>{t('message.cc')}</dt>
+                      <dd>{m().cc}</dd>
+                    </Show>
+                  </dl>
+                  <div class="extra">
+                    <span class="when">{when(m().date)}</span>
+                    <button type="button" class="quiet" onClick={() => window.print()}>
+                      <Icon name="print" />
+                      {t('action.print')}
                     </button>
-                  </Show>
-                  <button type="button" onClick={() => answer(false)}>
-                    {t('action.reply')}
-                  </button>
-                  <button type="button" onClick={() => answer(true)}>
-                    {t('action.replyAll')}
-                  </button>
-                  <button type="button" onClick={forward}>
-                    {t('action.forward')}
-                  </button>
-                  <button type="button" onClick={() => act(m().flags.seen ? 'unread' : 'read')}>
-                    {m().flags.seen ? t('action.unread') : t('action.read')}
-                  </button>
-                  <button type="button" onClick={() => act(m().flags.flagged ? 'unflag' : 'flag')}>
-                    {m().flags.flagged ? t('action.unflag') : t('action.flag')}
-                  </button>
-                  <select aria-label={t('action.move')} onChange={(e) => { const v = Number(e.currentTarget.value); e.currentTarget.value = ''; if (v > 0) act('move', v); }}>
-                    <option value="">{t('action.move')}</option>
-                    <For each={(folders() ?? []).filter((f) => f.id !== m().folder)}>{(f) => <option value={f.id}>{folderName(f)}</option>}</For>
-                  </select>
-                  <button type="button" class="danger" onClick={() => act('delete')}>
-                    {t('action.delete')}
-                  </button>
-                  <Show when={role('archive') && role('archive')!.id !== m().folder}>
-                    <button type="button" onClick={() => act('move', role('archive')!.id)}>
-                      {t('action.archive')}
-                    </button>
-                  </Show>
-                  <Show when={role('spam')}>
-                    {(spam) => (
-                      <button type="button" onClick={() => act('move', spam().id === m().folder ? role('inbox')!.id : spam().id)}>
-                        {t(spam().id === m().folder ? 'action.notSpam' : 'action.spam')}
-                      </button>
-                    )}
-                  </Show>
-                  <button type="button" onClick={() => window.print()}>
-                    {t('action.print')}
-                  </button>
-                  <a href={props.api.rawUrl(m().id)} download="">
-                    {t('message.original')}
-                  </a>
+                    <a href={props.api.rawUrl(m().id)} download="">
+                      <Icon name="download" />
+                      {t('message.original')}
+                    </a>
+                  </div>
                 </div>
+                <Show when={m().attachments.length > 0}>
+                  <h3>{t('message.attachments')}</h3>
+                  <ul class="attachments">
+                    <For each={m().attachments}>
+                      {(a, n) => (
+                        <li>
+                          <Icon name="clip" />
+                          <a href={props.api.attachmentUrl(m().id, n())} download="">
+                            {a.name ?? a.content_type}
+                          </a>
+                          <span class="when">{size(a.size)}</span>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </Show>
                 <Show when={m().has_html}>
                   <button type="button" class="quiet" onClick={() => setFormatted(!formatted())}>
                     {formatted() ? t('message.showText') : t('message.showHtml')}
@@ -446,21 +548,6 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
                 </Show>
                 <Show when={m().text_truncated}>
                   <p class="note">{t('message.truncated')}</p>
-                </Show>
-                <Show when={m().attachments.length > 0}>
-                  <h3>{t('message.attachments')}</h3>
-                  <ul class="attachments">
-                    <For each={m().attachments}>
-                      {(a, n) => (
-                        <li>
-                          <a href={props.api.attachmentUrl(m().id, n())} download="">
-                            {a.name ?? a.content_type}
-                          </a>{' '}
-                          <span class="when">{size(a.size)}</span>
-                        </li>
-                      )}
-                    </For>
-                  </ul>
                 </Show>
               </>
             )}
