@@ -13,6 +13,7 @@ use rusty_svc::{Context, Service};
 use tokio_util::sync::CancellationToken;
 
 use crate::inbound::{system_folder, InboundHandler, SubmitRefusal};
+use crate::message::rfc5322_date;
 use crate::session::Identity;
 
 /// A message still `sending` this long after it was asked for was left by a sender that stopped.
@@ -60,12 +61,30 @@ impl WebmailSendService {
             Ok(mb) => {
                 if let Err(e) = mb.append(system_folder("sent"), bytes, Flags::SEEN).await {
                     tracing::warn!(error = %e, "the copy of a sent message could not be kept");
+                    // The person is told, by a short message in their Inbox: it is small enough to be stored where a large one was refused.
+                    if let Err(e) = mb.append(system_folder("inbox"), Bytes::from(no_copy_notice(item)), Flags::default()).await {
+                        tracing::warn!(error = %e, "nor could the person be told that no copy was kept");
+                    }
                 }
             }
             Err(e) => tracing::warn!(error = %e, "the mailbox of a sent message could not be opened"),
         }
         Ok(())
     }
+}
+
+/// The message that tells a person their message went but is not in Sent. What they wrote (subject, recipients) is in the body only, without control characters.
+fn no_copy_notice(item: &rusty_store::OutboxItem) -> String {
+    let clean = |s: &str| s.chars().filter(|c| !c.is_control()).collect::<String>();
+    let domain = item.sender.rsplit_once('@').map_or("localhost", |(_, d)| d);
+    format!(
+        "From: Mail system <postmaster@{domain}>\r\nTo: {to}\r\nSubject: Sent, but no copy was kept in Sent\r\nDate: {date}\r\nMessage-ID: <no-copy-{id}@{domain}>\r\nAuto-Submitted: auto-generated\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\nYour message was accepted for sending, but its copy could not be stored, so you will not find it in the Sent folder.\r\nDo not send it again for that reason.\r\n\r\nSubject: {subject}\r\nTo: {recipients}\r\n\r\nPlease tell your administrator: the mail storage refused the copy.\r\n",
+        to = clean(&item.sender),
+        date = rfc5322_date(item.created_at),
+        id = item.id,
+        subject = clean(&item.subject),
+        recipients = clean(&item.recipients.join(", ")),
+    )
 }
 
 #[async_trait]
@@ -96,5 +115,32 @@ impl Service for WebmailSendService {
                 () = tokio::time::sleep(self.poll) => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_notice_of_a_missing_copy_names_the_message_and_cannot_be_made_to_add_headers() {
+        let item = rusty_store::OutboxItem {
+            id: 7,
+            account: rusty_core::AccountId(1),
+            sender: "alice@example.net".into(),
+            blob_hash: String::new(),
+            size: 1,
+            recipients: vec!["bob@example.net".into()],
+            subject: "báo cáo\r\nBcc: eve@example.net".into(),
+            state: "sending".into(),
+            error: None,
+            created_at: 0,
+            finished_at: None,
+            send_after: None,
+        };
+        let notice = no_copy_notice(&item);
+        let (head, body) = notice.split_once("\r\n\r\n").unwrap();
+        assert!(head.contains("From: Mail system <postmaster@example.net>") && head.contains("To: alice@example.net") && !head.contains("eve@"), "{head}");
+        assert!(body.contains("Subject: báo cáoBcc: eve@example.net\r\n") && body.contains("To: bob@example.net"), "{body}");
     }
 }

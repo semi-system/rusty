@@ -2,7 +2,7 @@ import { createEffect, createSignal, For, onCleanup, onMount, Show, type Compone
 import { addressesOf, type Api, type Contact } from './api';
 import { Editor } from './Editor';
 import { fromText, pictures, placed, quoted, toBlocks, toText, type Block } from './rich';
-import { MAX_FILE_BYTES, MAX_FILES, readFile, type Draftfile } from './files';
+import { likelyRefused, MAX_FILE_BYTES, MAX_FILES, readFile, type Draftfile } from './files';
 import { size } from './format';
 import { errorText } from './errors';
 import { t } from './i18n';
@@ -437,6 +437,11 @@ const submit = (e: SubmitEvent) => {    e.preventDefault();    send();  };  cons
             )}
           </For>
         </ul>
+      </Show>
+      <Show when={files().some(likelyRefused)}>
+        <p class="error" role="status">
+          {t('compose.riskyFiles', { names: files().filter(likelyRefused).map((f) => f.name).join(', ') })}
+        </p>
       </Show>
       <Show when={error() !== ''}>
         <p class="error" role="alert">

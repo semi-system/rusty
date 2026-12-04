@@ -15,6 +15,42 @@ export interface Draftfile {
   inline?: boolean;
 }
 
+/** File types that Gmail and many other servers refuse, also inside a zip (their published lists; not every server has the same). */
+const RISKY = new Set('ade adp apk appx appxbundle bat cab chm cmd com cpl diagcab diagcfg diagpkg dll dmg ex ex_ exe hta img ins iso isp jar jnlp js jse lib lnk mde mjs msc msi msix msixbundle msp mst nsh pif ps1 scr sct shb sys vb vbe vbs vhd vxd wsc wsf wsh xll'.split(' '));
+
+const risky = (name: string) => RISKY.has(name.slice(name.lastIndexOf('.') + 1).toLowerCase());
+
+/** The names a zip lists in its central directory; nothing for what is not one (or is too large for the plain form). */
+function zipNames(bytes: string): string[] {
+  const le = (at: number, n: number) => {
+    let v = 0;
+    for (let i = n - 1; i >= 0; i--) v = v * 256 + (bytes.charCodeAt(at + i) & 0xff);
+    return v;
+  };
+  const end = bytes.lastIndexOf('PK\x05\x06');
+  if (end < 0 || end + 22 > bytes.length) return [];
+  const names: string[] = [];
+  let at = le(end + 16, 4);
+  for (let left = le(end + 10, 2); left > 0 && at + 46 <= bytes.length && bytes.startsWith('PK\x01\x02', at); left--) {
+    const length = le(at + 28, 2);
+    names.push(bytes.slice(at + 46, at + 46 + length));
+    at += 46 + length + le(at + 30, 2) + le(at + 32, 2);
+  }
+  return names;
+}
+
+/** Whether the file is one that mail servers are likely to refuse. */
+// shortcut: a zip inside a zip, other archive types and files already on the server (only their name is known) are not looked into.
+export function likelyRefused(f: Draftfile): boolean {
+  if (risky(f.name)) return true;
+  if (!('data' in f.ref) || !/\.zip$/i.test(f.name)) return false;
+  try {
+    return zipNames(atob(f.ref.data)).some(risky);
+  } catch {
+    return false;
+  }
+}
+
 let next = 0;
 
 /** The attachments of a message of the person, as files of a new one: named, not read. */

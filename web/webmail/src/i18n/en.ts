@@ -95,6 +95,7 @@ export const en = {
   'format.emoji': 'Emoji',
   'format.picture': 'Insert picture',
   'compose.attach': 'Attach files',
+  'compose.riskyFiles': 'Gmail and many other servers refuse programs, also inside a zip: {names} will likely not arrive. Send a link to the file instead.',
   'compose.removeFile': 'Remove {name}',
   'compose.filesTooLarge': 'At most {count} files and {size} together.',
   'compose.fileUnreadable': '{name} could not be read.',
