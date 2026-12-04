@@ -31,10 +31,14 @@ tokio-util.workspace = true
 tracing.workspace = true
 serde_json.workspace = true
 rustix = { workspace = true, features = ["process", "termios"] }
+rusty-http = { path = "../rusty-http" }
 
 [dev-dependencies]
 rusty-store = { path = "../rusty-store", features = ["test-fixtures"] }
 tempfile.workspace = true
+rusty-webmail = { path = "../rusty-webmail" }
+async-trait.workspace = true
+bytes.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "net", "io-util"] }
 rustls.workspace = true
 rcgen = { workspace = true, features = ["pem"] }

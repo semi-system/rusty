@@ -99,3 +99,5 @@ Paging is by cursor, never by page number; limits on every list (the admin web's
 2. **Single sign-on with the admin web**: none in v1 (two services, two sessions). A domain administrator who also has a mailbox signs in twice.
 3. **Vacation replies and mail rules** are server features that do not exist yet; the pages stay hidden until they do (a separate design: Sieve or a simple rule model).
 4. **Spam folder training** (move to Junk teaches rspamd) arrives with the filter design's "training" item.
+
+**A domain's own store (2026-12-04).** The webmail holds no unsealing key. The bodies in a domain's own S3 store or pool are read and written through the IMAP service's internal blob API (`[blob_api]`: a token both sides hold, the webmail's addresses only; no list, no delete, not the platform store). A compromised webmail could read and add bodies there, which its database role lets it name already, but learns no key.

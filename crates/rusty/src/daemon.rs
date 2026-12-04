@@ -154,6 +154,9 @@ async fn build(
     // The certificates of the host names (docs/design-tenant-hosts.md, step 2c): in front of the service's own, read from the object store and renewed every minute. Nothing changes until a host has one.
     let (tls, cert_refresh) = host_certs(&cfg, rusty_store::SealedReader::with_repo(store.repos().sealed.clone()), tls)?;
     let (opener, s3_opener, backend_opener) = tenant_store_opener(&cfg, store)?;
+    // For the blob API: the same stores the mail services open.
+    let platform = blobs.clone();
+    let served_opener = opener.clone();
     let mut ctx = Context::new_with_opener(store.repos(), blobs, cfg.clone(), tls.clone(), opener).await?;
     // The key that opens the sealed secrets this service reads (the password of the other server of a migration), where `[unsealing]` is set.
     ctx = ctx.with_unsealer(unsealer_of(&cfg, &FileSecretSource::new())?.map(Arc::new));
@@ -290,6 +293,23 @@ async fn build(
             ListenerKind::Pop3s995 => Arc::new(rusty_pop3::Pop3Handler::new(ctx.clone(), rusty_pop3::Port::Implicit).with_budget(budget.clone())),
             ListenerKind::Sieve4190 => Arc::new(rusty_managesieve::ManageSieveHandler::new(ctx.clone())),
         };
+        services.push(Box::new(ListenerService::new(bound, accept, handler)));
+    }
+    // `[blob_api] listen`: the webmail reads and writes the bodies of the domains' own stores here, the service with the key.
+    if let Some((api, listen)) = cfg.blob_api.as_ref().and_then(|b| b.listen.map(|l| (b, l))).filter(|_| runs(Role::Imap)) {
+        let token = crate::blob_api::token(&api.token_file)?;
+        let stores: Arc<dyn rusty_store::BlobRouter> = Arc::new(rusty_store::BlobStores::new(platform.clone(), store.repos().blob_stores.clone(), served_opener.clone()));
+        let max = usize::try_from(cfg.max_message_bytes).unwrap_or(usize::MAX);
+        let handler = Arc::new(rusty_http::HttpHandler::new(crate::blob_api::routes(stores, token, max), rusty_http::HttpConfig::default()));
+        let accept: Arc<dyn Accept> = Arc::new(DirectTcp);
+        let accept: Arc<dyn Accept> = if api.allowed_hosts.is_empty() {
+            accept
+        } else {
+            let named = rusty_svc::NamedPeers::start(api.allowed_hosts.clone(), rusty_svc::NAMED_PEERS_REFRESH, shutdown.clone()).await;
+            Arc::new(rusty_svc::PeerAllow::new(accept, Vec::new()).with_named(named))
+        };
+        let bound = rusty_svc::BoundListener::bind(rusty_svc::ListenerSpec { name: "blob-api", addr: listen, max_connections: 64, max_per_ip: 64 }).await?;
+        tracing::info!(service = "blob-api", addr = %bound.local_addr(), "listening");
         services.push(Box::new(ListenerService::new(bound, accept, handler)));
     }
     if runs(Role::Gc) {
