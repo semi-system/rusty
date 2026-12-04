@@ -119,6 +119,7 @@ async fn build(with_sealing: bool) -> Rig {
     let router = rusty_admin::settings::routes(app.clone(), router);
     let router = rusty_admin::autodiscover::routes(app.clone(), router);
     let router = rusty_admin::audit::routes(app.clone(), router);
+    let router = rusty_admin::errors::routes(app.clone(), router);
     let router = rusty_admin::imap_migration::routes(app.clone(), router);
     let router = rusty_admin::search::routes(app.clone(), router);
     let router = rusty_admin::backups::routes(app.clone(), router);

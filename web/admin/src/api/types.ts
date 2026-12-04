@@ -417,6 +417,24 @@ export interface Trace {
   next: number | null;
 }
 
+export interface ErrorLine {
+  id: number;
+  domain: string;
+  direction: string;
+  at: number;
+  sender: string;
+  recipient: string;
+  event: string;
+  remote: string | null;
+  status: string | null;
+  detail: string | null;
+}
+
+export interface Errors {
+  items: ErrorLine[];
+  next: number | null;
+}
+
 export interface Transfer {
   id: number;
   kind: string;

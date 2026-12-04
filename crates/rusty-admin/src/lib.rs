@@ -10,6 +10,7 @@
 pub mod admins;
 pub mod api;
 pub mod audit;
+pub mod errors;
 pub mod audit_detail;
 pub mod imap_migration;
 pub mod search;

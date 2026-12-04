@@ -1,7 +1,7 @@
 // The API client: the contract's endpoints as typed calls. It knows the three rules of a state-changing request (design section 5): the JSON content type,
 // the CSRF token of the session (the browser adds `Origin` itself) and that a failure is a fixed code, never text to show.
 
-import type { Account, Transfer, TransferList, MailRules, Backups, Migration, MigrationList, Search, SearchQueued, CertificateList, Stats, PlatformSettings, Audit, AccountCreated, AdminEntry, Alias, Dkim, DkimList, DnsRecords, DnsHosting, Domain, DomainBackup, DomainHosts, Me, DomainSettings, ImportResult, MailList, Member, Members, Monitor, Plan, PlanList, QueueList, Routing, Trace, Protocols, Queue, Relay, SetupState, Storage } from './types';
+import type { Account, Transfer, TransferList, MailRules, Backups, Migration, MigrationList, Search, SearchQueued, CertificateList, Stats, PlatformSettings, Audit, Errors, AccountCreated, AdminEntry, Alias, Dkim, DkimList, DnsRecords, DnsHosting, Domain, DomainBackup, DomainHosts, Me, DomainSettings, ImportResult, MailList, Member, Members, Monitor, Plan, PlanList, QueueList, Routing, Trace, Protocols, Queue, Relay, SetupState, Storage } from './types';
 import type { MessageKey } from '../i18n';
 
 /** A page of a list, the cursor of the next one and how many rows match in all. */
@@ -319,6 +319,14 @@ export class Client {
     const path = `/api/v1/domains/${seg(domain)}/queue/${id}`;
     if (action === 'delete') await this.call('DELETE', path);
     else await this.call('POST', `${path}/${action}`);
+  }
+
+  /** Mail that did not go or did not get in, newest first. */
+  errors(opts: { domain?: string; event?: string; q?: string; days?: number; before?: number } = {}): Promise<Errors> {
+    const parts = Object.entries(opts)
+      .filter(([, v]) => v !== undefined && v !== '')
+      .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`);
+    return this.call('GET', `/api/v1/errors${parts.length > 0 ? '?' + parts.join('&') : ''}`);
   }
 
   /** The audit log: the changes administrators made, newest first. */

@@ -97,6 +97,9 @@ pub trait QueueRepo: Send + Sync {
     }
     /// [`trace`](Self::trace), optionally only the lines of mail that was filed in the Spam folder (their detail starts with `quarantined`).
     async fn trace_held(&self, domain: DomainId, needle: Option<&str>, before: Option<i64>, limit: i64, held_only: bool) -> Result<Vec<LogRow>>;
+    /// What went wrong: the lines of the log that are not a delivery, newest first from just below `before`, each with the name of its domain. `domain` `None`: every domain (the platform's view);
+    /// `event` one of `deferred`, `bounced`, `expired`; `since` the oldest time; `needle` (lower case) in the sender or the recipient.
+    async fn errors(&self, domain: Option<DomainId>, event: Option<&str>, since: i64, needle: Option<&str>, before: Option<i64>, limit: i64) -> Result<Vec<(String, LogRow)>>;
     /// Write rows of the log (the worker's; a failure of the log never fails a delivery, so the caller only logs it).
     async fn log(&self, rows: &[NewLogRow]) -> Result<()>;
     /// Write the lines about incoming mail (best effort, like [`log`](Self::log)).
@@ -120,6 +123,10 @@ pub(crate) mod sql {
         WHERE domain_id = $1 AND id < COALESCE($3, CAST(9223372036854775807 AS BIGINT)) \
         AND (CAST($2 AS TEXT) IS NULL OR strpos(lower(recipient), CAST($2 AS TEXT)) > 0 OR strpos(lower(sender), CAST($2 AS TEXT)) > 0) \
         AND (NOT $5 OR detail LIKE 'quarantined%') ORDER BY id DESC LIMIT $4";
+    pub const ERRORS: &str = "SELECT l.id, l.direction, l.at, l.job_id, l.sender, l.recipient, l.event, l.remote, l.status, l.detail, d.name FROM mail_log l JOIN domains d ON d.id = l.domain_id \
+        WHERE l.event <> 'delivered' AND (CAST($1 AS BIGINT) IS NULL OR l.domain_id = $1) AND (CAST($2 AS TEXT) IS NULL OR l.event = CAST($2 AS TEXT)) AND l.at >= $3 \
+        AND (CAST($4 AS TEXT) IS NULL OR strpos(lower(l.recipient), CAST($4 AS TEXT)) > 0 OR strpos(lower(l.sender), CAST($4 AS TEXT)) > 0) \
+        AND l.id < COALESCE($5, CAST(9223372036854775807 AS BIGINT)) ORDER BY l.id DESC LIMIT $6";
     pub const LOG: &str = "INSERT INTO mail_log (at, domain_id, job_id, sender, recipient, event, remote, status, detail) \
         SELECT rs_now(), x.d, x.j, x.s, x.r, x.e, x.m, x.t, x.n FROM unnest($1::bigint[], $2::bigint[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[]) AS x(d, j, s, r, e, m, t, n)";
     pub const LOG_INBOUND: &str = "INSERT INTO mail_log (at, domain_id, direction, sender, recipient, event, remote, status, detail) \
