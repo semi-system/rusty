@@ -61,6 +61,14 @@ impl WebmailSendService {
             Ok(mb) => {
                 if let Err(e) = mb.append(system_folder("sent"), bytes, Flags::SEEN).await {
                     tracing::warn!(error = %e, "the copy of a sent message could not be kept");
+                    // For the Errors page of the admin web.
+                    let domain = match item.sender.rsplit_once('@') {
+                        Some((_, d)) => ctx.directory.find_domain(d).await.ok().flatten().map(|d| d.id),
+                        None => None,
+                    };
+                    if let Err(e) = ctx.queue.note_system_event(domain, "sent-copy", &format!("{}: {e}", item.sender)).await {
+                        tracing::warn!(error = %e, "the failure could not be noted");
+                    }
                     // The person is told, by a short message in their Inbox: it is small enough to be stored where a large one was refused.
                     if let Err(e) = mb.append(system_folder("inbox"), Bytes::from(no_copy_notice(item)), Flags::default()).await {
                         tracing::warn!(error = %e, "nor could the person be told that no copy was kept");

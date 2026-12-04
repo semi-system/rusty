@@ -6,7 +6,7 @@ use sqlx::Row;
 
 use super::PgRepo;
 use crate::map_db_error;
-use crate::repo::queue::{sql, StatRow, InboundRow, LogRow, NewLogRow, QueueJob, QueueRepo, HELD_UNTIL};
+use crate::repo::queue::{sql, StatRow, InboundRow, LogRow, NewLogRow, QueueJob, QueueRepo, SystemEvent, HELD_UNTIL};
 use crate::repo::render_pg as r;
 
 #[async_trait]
@@ -93,6 +93,19 @@ impl QueueRepo for PgRepo {
             .map_err(map_db_error)
     }
 
+    async fn system_events(&self, domain: Option<DomainId>, since: i64, limit: i64) -> Result<Vec<SystemEvent>> {
+        let rows = sqlx::query(r(sql::SYSTEM_EVENTS)).bind(domain.map(|d| d.0)).bind(since).bind(limit).fetch_all(self.store.pool()).await.map_err(map_db_error)?;
+        rows.iter()
+            .map(|x| Ok(SystemEvent { id: x.try_get(0)?, at: x.try_get(1)?, domain: x.try_get(2)?, source: x.try_get(3)?, detail: x.try_get(4)? }))
+            .collect::<std::result::Result<Vec<_>, sqlx::Error>>()
+            .map_err(map_db_error)
+    }
+
+    async fn note_system_event(&self, domain: Option<DomainId>, source: &'static str, detail: &str) -> Result<()> {
+        sqlx::query(r(sql::NOTE_SYSTEM_EVENT)).bind(domain.map(|d| d.0)).bind(source).bind(detail).execute(self.store.pool()).await.map_err(map_db_error)?;
+        Ok(())
+    }
+
     async fn log(&self, rows: &[NewLogRow]) -> Result<()> {
         if rows.is_empty() {
             return Ok(());
@@ -164,6 +177,7 @@ impl QueueRepo for PgRepo {
     }
 
     async fn purge_log(&self, older_than: i64, limit: i64) -> Result<u64> {
+        sqlx::query(r(sql::PURGE_SYSTEM_EVENTS)).bind(older_than).bind(limit).execute(self.store.pool()).await.map_err(map_db_error)?;
         Ok(sqlx::query(r(sql::PURGE_LOG)).bind(older_than).bind(limit).execute(self.store.pool()).await.map_err(map_db_error)?.rows_affected())
     }
 }

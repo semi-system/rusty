@@ -387,6 +387,11 @@ COLUMN sieve_scripts.name text nullable=NO identity=NO/ collation=C default=
 COLUMN sieve_scripts.body text nullable=NO identity=NO/ collation=C default=
 COLUMN sieve_scripts.active boolean nullable=NO identity=NO/ collation= default=false
 COLUMN sieve_scripts.updated_at bigint nullable=NO identity=NO/ collation= default=
+COLUMN system_events.id bigint nullable=NO identity=YES/ALWAYS collation= default=
+COLUMN system_events.at bigint nullable=NO identity=NO/ collation= default=
+COLUMN system_events.domain_id bigint nullable=YES identity=NO/ collation= default=
+COLUMN system_events.source text nullable=NO identity=NO/ collation=C default=
+COLUMN system_events.detail text nullable=NO identity=NO/ collation=C default=
 COLUMN totp.account_id bigint nullable=NO identity=NO/ collation= default=
 COLUMN totp.sealed bytea nullable=NO identity=NO/ collation= default=
 COLUMN totp.confirmed_at bigint nullable=YES identity=NO/ collation= default=
@@ -1042,6 +1047,15 @@ CONSTRAINT sieve_scripts.sieve_scripts_name_not_null NOT NULL name
 CONSTRAINT sieve_scripts.sieve_scripts_name_valid CHECK (length(name) >= 1 AND length(name) <= 128 AND name !~ '[[:cntrl:]]'::text)
 CONSTRAINT sieve_scripts.sieve_scripts_pkey PRIMARY KEY (account_id, name)
 CONSTRAINT sieve_scripts.sieve_scripts_updated_at_not_null NOT NULL updated_at
+CONSTRAINT system_events.system_events_at_not_null NOT NULL at
+CONSTRAINT system_events.system_events_at_valid CHECK (at >= 0)
+CONSTRAINT system_events.system_events_detail_not_null NOT NULL detail
+CONSTRAINT system_events.system_events_detail_valid CHECK (length(detail) <= 512)
+CONSTRAINT system_events.system_events_domain_id_fkey FOREIGN KEY (domain_id) REFERENCES domains(id) ON DELETE CASCADE
+CONSTRAINT system_events.system_events_id_not_null NOT NULL id
+CONSTRAINT system_events.system_events_pkey PRIMARY KEY (id)
+CONSTRAINT system_events.system_events_source_not_null NOT NULL source
+CONSTRAINT system_events.system_events_source_valid CHECK (source = ANY (ARRAY['sent-copy'::text, 'storage-check'::text, 'relay-check'::text]))
 CONSTRAINT totp.totp_account_id_fkey FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
 CONSTRAINT totp.totp_account_id_not_null NOT NULL account_id
 CONSTRAINT totp.totp_created_at_not_null NOT NULL created_at
@@ -1195,6 +1209,8 @@ INDEX service_heartbeats.service_heartbeats_pkey CREATE UNIQUE INDEX service_hea
 INDEX service_heartbeats.service_heartbeats_seen CREATE INDEX service_heartbeats_seen ON public.service_heartbeats USING btree (last_seen)
 INDEX sieve_scripts.sieve_scripts_one_active CREATE UNIQUE INDEX sieve_scripts_one_active ON public.sieve_scripts USING btree (account_id) WHERE active
 INDEX sieve_scripts.sieve_scripts_pkey CREATE UNIQUE INDEX sieve_scripts_pkey ON public.sieve_scripts USING btree (account_id, name)
+INDEX system_events.system_events_at CREATE INDEX system_events_at ON public.system_events USING btree (at)
+INDEX system_events.system_events_pkey CREATE UNIQUE INDEX system_events_pkey ON public.system_events USING btree (id)
 INDEX totp.totp_pkey CREATE UNIQUE INDEX totp_pkey ON public.totp USING btree (account_id)
 INDEX totp_recovery.totp_recovery_account CREATE INDEX totp_recovery_account ON public.totp_recovery USING btree (account_id)
 INDEX totp_recovery.totp_recovery_pkey CREATE UNIQUE INDEX totp_recovery_pkey ON public.totp_recovery USING btree (id)
@@ -1222,6 +1238,7 @@ TRIGGER aliases.aliases_notify_admin CREATE TRIGGER aliases_notify_admin AFTER I
 TRIGGER aliases.aliases_same_domain_ins CREATE TRIGGER aliases_same_domain_ins BEFORE INSERT ON aliases FOR EACH ROW EXECUTE FUNCTION rs_alias_same_domain()
 TRIGGER aliases.aliases_same_domain_upd CREATE TRIGGER aliases_same_domain_upd BEFORE UPDATE OF domain_id, account_id ON aliases FOR EACH ROW EXECUTE FUNCTION rs_alias_same_domain()
 TRIGGER blob_backends.blob_backends_notify_admin CREATE TRIGGER blob_backends_notify_admin AFTER INSERT OR DELETE OR UPDATE ON blob_backends FOR EACH ROW EXECUTE FUNCTION rs_notify_admin_backend()
+TRIGGER blob_stores.blob_stores_check_failed CREATE TRIGGER blob_stores_check_failed AFTER UPDATE OF check_status ON blob_stores FOR EACH ROW EXECUTE FUNCTION rs_check_failed('storage-check')
 TRIGGER blob_stores.blob_stores_notify_admin CREATE TRIGGER blob_stores_notify_admin AFTER INSERT OR DELETE OR UPDATE ON blob_stores FOR EACH ROW EXECUTE FUNCTION rs_notify_admin('storage', 'domain_id')
 TRIGGER blobs.blobs_zero_since_ins CREATE TRIGGER blobs_zero_since_ins BEFORE INSERT ON blobs FOR EACH ROW EXECUTE FUNCTION rs_blobs_zero_since()
 TRIGGER blobs.blobs_zero_since_refcount CREATE TRIGGER blobs_zero_since_refcount BEFORE UPDATE OF refcount ON blobs FOR EACH ROW EXECUTE FUNCTION rs_blobs_zero_since()
@@ -1232,6 +1249,7 @@ TRIGGER domain_dkim_keys.domain_dkim_keys_immutable CREATE TRIGGER domain_dkim_k
 TRIGGER domain_dkim_keys.domain_dkim_keys_notify_admin CREATE TRIGGER domain_dkim_keys_notify_admin AFTER INSERT OR DELETE OR UPDATE ON domain_dkim_keys FOR EACH ROW EXECUTE FUNCTION rs_notify_admin('dns', 'domain_id')
 TRIGGER domain_dns_state.domain_dns_state_notify_admin CREATE TRIGGER domain_dns_state_notify_admin AFTER INSERT OR DELETE OR UPDATE ON domain_dns_state FOR EACH ROW EXECUTE FUNCTION rs_notify_admin('dns', 'domain_id')
 TRIGGER domain_hosts.domain_hosts_hostcert_cleanup CREATE TRIGGER domain_hosts_hostcert_cleanup AFTER DELETE OR UPDATE OF host ON domain_hosts FOR EACH ROW EXECUTE FUNCTION rs_hostcert_cleanup()
+TRIGGER domain_relays.domain_relays_check_failed CREATE TRIGGER domain_relays_check_failed AFTER UPDATE OF check_status ON domain_relays FOR EACH ROW EXECUTE FUNCTION rs_check_failed('relay-check')
 TRIGGER domain_relays.domain_relays_notify_admin CREATE TRIGGER domain_relays_notify_admin AFTER INSERT OR DELETE OR UPDATE ON domain_relays FOR EACH ROW EXECUTE FUNCTION rs_notify_admin('outbound', 'domain_id')
 TRIGGER domains.domains_notify_admin CREATE TRIGGER domains_notify_admin AFTER INSERT OR DELETE OR UPDATE ON domains FOR EACH ROW EXECUTE FUNCTION rs_notify_admin('domains', '')
 TRIGGER domains.domains_sealed_cleanup CREATE TRIGGER domains_sealed_cleanup AFTER DELETE ON domains FOR EACH ROW EXECUTE FUNCTION rs_sealed_domain_cleanup()
@@ -1398,6 +1416,20 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
+$function$
+FUNCTION rs_check_failed
+CREATE OR REPLACE FUNCTION public.rs_check_failed()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+AS $function$
+BEGIN
+  IF NEW.check_status IS NOT NULL AND NEW.check_status NOT IN ('ok', 'unchecked') AND NEW.check_status IS DISTINCT FROM OLD.check_status THEN
+    INSERT INTO system_events (at, domain_id, source, detail) VALUES (rs_now(), NEW.domain_id, TG_ARGV[0], NEW.check_status);
+  END IF;
+  RETURN NULL;
+END
 $function$
 FUNCTION rs_dav_actor_guard
 CREATE OR REPLACE FUNCTION public.rs_dav_actor_guard()

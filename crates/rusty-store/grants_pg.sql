@@ -27,7 +27,7 @@ BEGIN
   END IF;
   IF to_regrole('rusty_admin') IS NOT NULL THEN
     REVOKE ALL ON ALL TABLES IN SCHEMA public FROM rusty_admin;
-    GRANT SELECT ON mail_log, message_stats TO rusty_admin;
+    GRANT SELECT ON mail_log, message_stats, system_events TO rusty_admin;
     GRANT SELECT, INSERT, UPDATE ON mailbox_transfers TO rusty_admin;   -- an export or import asked for in the admin web, and the pieces of the file (it never reads a mailbox itself)
     GRANT SELECT, INSERT ON mailbox_transfer_chunks TO rusty_admin;   -- the message trace
     GRANT SELECT, INSERT ON audit_log TO rusty_admin;   -- the audit log of the admin web (docs/design-audit.md)
@@ -114,6 +114,7 @@ BEGIN
   -- rusty_submission: authenticated submission. Checks a password, stores the copy and queues the outbound job.
   IF to_regrole('rusty_submission') IS NOT NULL THEN
     GRANT SELECT ON accounts, domains, aliases, domain_aliases, lists, list_members, plans, address_owners, mailboxes, folders, deliveries, blob_stores, blob_backends, sealed_secrets TO rusty_submission;
+    GRANT SELECT, INSERT ON system_events TO rusty_submission;   -- a copy that could not be kept in Sent; the same one is not written twice in a while (it reads for that)
     GRANT SELECT, UPDATE ON webmail_outbox TO rusty_submission;   -- what a person sent from the webmail is sent here, like a submission (docs/design-webmail.md)
     GRANT SELECT ON app_passwords TO rusty_submission;   -- a login may be with an app password (docs/design-app-passwords.md)
     GRANT SELECT (account_id, confirmed_at) ON totp TO rusty_submission;   -- with the second factor on, the own password of the account is refused here (docs/design-2fa.md)
@@ -244,7 +245,7 @@ BEGIN
     GRANT SELECT, UPDATE, DELETE ON blobs, deliveries TO rusty_gc;
     GRANT SELECT, INSERT, UPDATE, DELETE ON blob_locations, blob_store_leases, jobs TO rusty_gc;
     GRANT SELECT, INSERT, UPDATE ON job_turns TO rusty_gc;
-    GRANT SELECT, DELETE ON mail_log TO rusty_gc;
+    GRANT SELECT, DELETE ON mail_log, system_events TO rusty_gc;
     GRANT SELECT, DELETE ON mailbox_transfers, mailbox_transfer_chunks TO rusty_gc;   -- an export or import is kept a day (docs/design-mailbox-transfers.md)
     GRANT SELECT, INSERT, UPDATE, DELETE ON message_stats TO rusty_gc;   -- the roll-up of the delivery log into days (docs/design-queue.md)   -- the log is kept 30 days
     GRANT SELECT, DELETE ON audit_log TO rusty_gc;

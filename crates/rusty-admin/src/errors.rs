@@ -32,8 +32,19 @@ struct LineJson {
 }
 
 #[derive(Serialize)]
+struct SystemJson {
+    id: i64,
+    domain: Option<String>,
+    at: i64,
+    source: String,
+    detail: String,
+}
+
+#[derive(Serialize)]
 struct ErrorsJson {
     items: Vec<LineJson>,
+    /// What went wrong on the server's side in the same period and domain (the newest, on the first page only).
+    system: Vec<SystemJson>,
     /// The `before=` of the next page, or `null` at the end.
     next: Option<i64>,
 }
@@ -84,6 +95,14 @@ async fn list(app: &AdminApp, req: Request) -> Response {
         Err(e) => return fail(&e),
     };
     let limit = i64::try_from(PAGE + 1).unwrap_or(51);
+    let system = if before.is_some() {
+        Vec::new()
+    } else {
+        match services.queue.system_events(filter, now.saturating_sub(days * 86_400), 50).await {
+            Ok(r) => r.into_iter().map(|e| SystemJson { id: e.id, domain: e.domain, at: e.at, source: e.source, detail: e.detail }).collect(),
+            Err(e) => return fail(&e),
+        }
+    };
     let mut rows = match services.queue.errors(filter, event.as_deref(), now.saturating_sub(days * 86_400), needle.as_deref(), before, limit).await {
         Ok(r) => r,
         Err(e) => return fail(&e),
@@ -91,7 +110,7 @@ async fn list(app: &AdminApp, req: Request) -> Response {
     let next = (rows.len() > PAGE).then(|| rows.get(PAGE - 1).map(|(_, r)| r.id)).flatten();
     rows.truncate(PAGE);
     let items = rows.into_iter().map(|(domain, r)| LineJson { id: r.id, domain, direction: r.direction, at: r.at, sender: r.sender, recipient: r.recipient, event: r.event, remote: r.remote, status: r.status, detail: r.detail }).collect();
-    Response::json(200, &ErrorsJson { items, next }).with_header("cache-control", "no-store")
+    Response::json(200, &ErrorsJson { items, system, next }).with_header("cache-control", "no-store")
 }
 
 pub fn routes(app: Arc<AdminApp>, router: Router) -> Router {
