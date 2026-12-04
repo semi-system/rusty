@@ -178,7 +178,10 @@ export interface Api {
   signIn(address: string, password: string, code?: string): Promise<Me>;
   signOut(): Promise<void>;
   folders(): Promise<Folder[]>;
-  messages(folder: number, before?: number): Promise<Page>;
+  messages(folder: number, before?: number, q?: string): Promise<Page>;
+  createFolder(name: string): Promise<void>;
+  renameFolder(id: number, name: string): Promise<void>;
+  deleteFolder(id: number): Promise<void>;
   message(id: number): Promise<Message>;
   actions(ids: number[], action: Action, folder?: number): Promise<{ applied: number; missing: number[] }>;
   emptyFolder(folder: number): Promise<void>;
@@ -272,7 +275,16 @@ export function createApi(doFetch: Fetch = (i, init) => fetch(i, init)): Api {
       csrf = '';
     },
     folders: async () => (await call<{ items: Folder[] }>('GET', '/api/v1/folders')).items,
-    messages: (folder, before) => call<Page>('GET', `/api/v1/folders/${folder}/messages?limit=50${before === undefined ? '' : `&before=${before}`}`),
+    messages: (folder, before, q) => call<Page>('GET', `/api/v1/folders/${folder}/messages?limit=50${before === undefined ? '' : `&before=${before}`}${q ? `&q=${encodeURIComponent(q)}` : ''}`),
+    createFolder: async (name) => {
+      await call('POST', '/api/v1/folders', { name });
+    },
+    renameFolder: async (id, name) => {
+      await call('POST', `/api/v1/folders/${id}/rename`, { name });
+    },
+    deleteFolder: async (id) => {
+      await call('DELETE', `/api/v1/folders/${id}`);
+    },
     message: (id) => call<Message>('GET', `/api/v1/messages/${id}`),
     actions: (ids, action, folder) => call('POST', '/api/v1/messages/actions', folder === undefined ? { ids, action } : { ids, action, folder }),
     emptyFolder: async (folder) => {

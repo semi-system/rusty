@@ -141,6 +141,12 @@ async fn the_folders_a_page_newest_first_a_message_and_its_original_are_read_by_
     assert_eq!(page2["items"].as_array().unwrap().len(), 1);
     assert_eq!((page2["items"][0]["subject"].clone(), page2["next"].clone()), (serde_json::json!("first"), serde_json::Value::Null));
     assert_eq!(page2["items"][0]["flags"]["seen"], serde_json::json!(true));
+    // Search by subject or sender, whatever the case; what is not there gives nothing.
+    for (q, want) in [("CAF%C3%89", vec!["Café menu"]), ("d%40x.test", vec!["with a file"]), ("with+a", vec!["with a file"]), ("nothing-like-it", vec![])] {
+        let found = call(r.addr, "GET", &format!("/api/v1/folders/1/messages?q={q}"), &c, None).await.json();
+        assert_eq!(found["items"].as_array().unwrap().iter().map(|i| i["subject"].as_str().unwrap()).collect::<Vec<_>>(), want, "{q}");
+    }
+    assert_eq!(call(r.addr, "GET", "/api/v1/folders/1/messages?q=%zz", &c, None).await.status, 400);
     for bad in ["limit=0", "limit=101", "before=0", "before=x", "limit=2&extra=1"] {
         assert_eq!(call(r.addr, "GET", &format!("/api/v1/folders/1/messages?{bad}"), &c, None).await.status, 400, "{bad}");
     }

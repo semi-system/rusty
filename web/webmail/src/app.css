@@ -583,3 +583,55 @@ dd {
   border-color: var(--accent);
 }
 .compose .rich img { max-width: 100%; height: auto; }
+
+.list .search input {
+  width: 100%;
+}
+.list .search {
+  padding: 0.5rem;
+}
+.bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0 0.5rem 0.5rem;
+}
+.list li {
+  display: flex;
+  align-items: flex-start;
+}
+.list li .item {
+  flex: 1;
+  min-width: 0;
+}
+.list .pick {
+  margin: 0.9rem 0 0 0.5rem;
+}
+.reader .back {
+  display: none;
+}
+/* A narrow screen shows the list or the open message, not both. */
+@media (max-width: 52rem) {
+  .mailbox.reading .list {
+    display: none;
+  }
+  .mailbox:not(.reading) .reader {
+    display: none;
+  }
+  .reader .back {
+    display: inline-block;
+  }
+}
+@media print {
+  .mailbox > header,
+  .mailbox > nav,
+  .mailbox .list,
+  .reader .actions,
+  .reader .back {
+    display: none !important;
+  }
+  .mailbox {
+    display: block;
+  }
+}

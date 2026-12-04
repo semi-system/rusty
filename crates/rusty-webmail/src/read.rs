@@ -116,15 +116,42 @@ fn query(req: &Request) -> Vec<(String, String)> {
     req.query.as_deref().unwrap_or_default().split('&').filter(|p| !p.is_empty()).map(|p| p.split_once('=').map_or((p.to_owned(), String::new()), |(k, v)| (k.to_owned(), v.to_owned()))).collect()
 }
 
-/// `GET /api/v1/folders/{f}/messages?before=<uid>&limit=<n>`: the newest messages first.
+/// The longest search text.
+const MAX_SEARCH: usize = 100;
+
+/// `%XX` and `+` of a query value, as text.
+fn percent(v: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(v.len());
+    let mut it = v.bytes();
+    while let Some(b) = it.next() {
+        match b {
+            b'+' => out.push(b' '),
+            b'%' => {
+                let hex = [it.next()?, it.next()?];
+                out.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+            }
+            b => out.push(b),
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// `GET /api/v1/folders/{f}/messages?before=<uid>&limit=<n>&q=<text>`: the newest messages first; with `q`, those whose subject or sender holds it, whatever the case.
 async fn messages(app: &WebmailApp, req: Request) -> Response {
     let mb = match mailbox(app, &req).await {
         Ok(m) => m,
         Err(r) => return r,
     };
     let Some(folder) = req.param("f").and_then(|f| f.parse::<i64>().ok()).filter(|n| *n > 0) else { return error(404, "not_found") };
-    let (mut before, mut limit) = (None, DEFAULT_LIMIT);
+    let (mut before, mut limit, mut search) = (None, DEFAULT_LIMIT, None);
     for (k, v) in query(&req) {
+        if k == "q" {
+            match percent(&v).map(|t| t.trim().to_lowercase()).filter(|t| t.chars().count() <= MAX_SEARCH) {
+                Some(t) => search = Some(t).filter(|t| !t.is_empty()),
+                None => return error(400, "invalid"),
+            }
+            continue;
+        }
         match (k.as_str(), v.parse::<u32>()) {
             ("before", Ok(n)) if n >= 1 => before = Some(n),
             ("limit", Ok(n)) if (1..=MAX_LIMIT as u32).contains(&n) => limit = n as usize,
@@ -155,14 +182,18 @@ async fn messages(app: &WebmailApp, req: Request) -> Response {
                 more = true;
                 break;
             }
-            out.push(item(m));
+            let found = item(m);
+            if search.as_ref().is_none_or(|t| found.subject.to_lowercase().contains(t.as_str()) || found.from.to_lowercase().contains(t.as_str())) {
+                out.push(found);
+            }
         }
         if more {
             break;
         }
         hi = lo + 1;
     }
-    let next = if more { out.last().map(|i| i.uid) } else { None };
+    // A search that stopped at its bound of work goes on from where it got to.
+    let next = if more { out.last().map(|i| i.uid) } else if search.is_some() && hi > 1 { Some(hi) } else { None };
     json(&PageJson { items: out, next })
 }
 
