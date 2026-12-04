@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup, Show, type Component } from 'solid-js';
+import { createEffect, createSignal, For, onCleanup, Show, type Component } from 'solid-js';
 import { addressesOf, type Api, type Contact } from './api';
 import { errorText } from './errors';
 import { t } from './i18n';
@@ -11,6 +11,8 @@ export interface Start {
   cc?: string;
   bcc?: string;
   inReplyTo?: string;
+  /** Said above the form (what the message does not carry). */
+  warning?: string;
   /** The draft being edited, if any. */
   draftId?: number;
 }
@@ -83,13 +85,17 @@ const AddressField: Component<{ api: Api; name: string; label: string; value: st
   );
 };
 
-export const Compose: Component<{ api: Api; start: Start; onClose: () => void; onSent: () => void }> = (props) => {
+/** How long after the last change the draft is saved by itself. */
+const AUTOSAVE_MS = 3000;
+
+export const Compose: Component<{ api: Api; from: string; start: Start; onClose: () => void; onSent: () => void }> = (props) => {
   const [to, setTo] = createSignal(props.start.to);
   const [cc, setCc] = createSignal(props.start.cc ?? '');
   const [bcc, setBcc] = createSignal(props.start.bcc ?? '');
   const [subject, setSubject] = createSignal(props.start.subject);
   const [text, setText] = createSignal(props.start.text);
   const [busy, setBusy] = createSignal(false);
+  const [sending, setSending] = createSignal(false);
   const [error, setError] = createSignal('');
   const [draftId, setDraftId] = createSignal<number | undefined>(props.start.draftId);
   const [saved, setSaved] = createSignal(false);
@@ -101,48 +107,118 @@ export const Compose: Component<{ api: Api; start: Start; onClose: () => void; o
     text: text(),
     ...(props.start.inReplyTo ? { in_reply_to: props.start.inReplyTo } : {}),
   });
-  const save = async () => {
-    setBusy(true);
-    setError('');
-    setSaved(false);
-    try {
-      const kept = await props.api.saveDraft(fields(), draftId());
-      setDraftId(kept.id);
+  // What the form held when it was opened or last saved: only something else is worth saving.
+  const opened = JSON.stringify(fields());
+  let kept = opened;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Saves run one after the other, so each one replaces the draft the one before it made.
+  let saving: Promise<void> = Promise.resolve();
+  const keep = (): Promise<void> => {
+    clearTimeout(timer);
+    const run = saving.then(async () => {
+      const now = fields();
+      const text = JSON.stringify(now);
+      const made = await props.api.saveDraft(now, draftId());
+      setDraftId(made.id);
+      kept = text;
       setSaved(true);
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
+    });
+    saving = run.catch(() => undefined);
+    return run;
   };
-  const submit = async (e: SubmitEvent) => {
-    e.preventDefault();
+  createEffect(() => {
+    const current = JSON.stringify(fields());
+    clearTimeout(timer);
+    if (current === kept) return;
+    setSaved(false);
+    // A save that fails here (an address half typed) says nothing: the next change tries again, and Save and Close report it.
+    timer = setTimeout(() => void keep().catch(() => undefined), AUTOSAVE_MS);
+  });
+  onCleanup(() => clearTimeout(timer));
+
+  const work = async (what: () => Promise<void>) => {
     setBusy(true);
     setError('');
     try {
-      const id = draftId();
-      await props.api.send({ ...fields(), ...(id === undefined ? {} : { draft_id: id }) });
-      props.onSent();
+      await what();
     } catch (err) {
       setError(errorText(err));
     } finally {
       setBusy(false);
     }
   };
+  const submit = (e: SubmitEvent) => {
+    e.preventDefault();
+    clearTimeout(timer);
+    void work(async () => {
+      await saving;
+      const id = draftId();
+      setSending(true);
+      try {
+        await props.api.send({ ...fields(), ...(id === undefined ? {} : { draft_id: id }) });
+      } finally {
+        setSending(false);
+      }
+      props.onSent();
+    });
+  };
+  /** Closes and keeps what was written as a draft; a draft that cannot be saved keeps the form open with the reason. */
+  const close = () =>
+    work(async () => {
+      clearTimeout(timer);
+      await saving;
+      if (JSON.stringify(fields()) !== kept) await keep();
+      props.onClose();
+    });
+  /** Closes and throws the message away; asked first when there is something to lose. */
+  const discard = () => {
+    const changed = JSON.stringify(fields()) !== opened;
+    if ((changed || draftId() !== undefined) && !window.confirm(t('compose.confirmDiscard'))) return;
+    clearTimeout(timer);
+    void work(async () => {
+      await saving;
+      const id = draftId();
+      if (id !== undefined) await props.api.actions([id], 'delete');
+      props.onClose();
+    });
+  };
+  const [copies, setCopies] = createSignal(cc() !== '' || bcc() !== '');
+  const [wide, setWide] = createSignal(false);
   return (
-    <form class="compose" aria-label={t('compose.title')} onSubmit={submit}>
-      <h2>{t('compose.title')}</h2>
-      <AddressField api={props.api} name="to" label={t('compose.to')} value={to()} onValue={setTo} />
-      <AddressField api={props.api} name="cc" label={t('compose.cc')} value={cc()} onValue={setCc} />
-      <AddressField api={props.api} name="bcc" label={t('compose.bcc')} value={bcc()} onValue={setBcc} />
-      <label>
+    <form class="compose" classList={{ wide: wide() }} aria-label={t('compose.title')} onSubmit={submit}>
+      <header class="compose-head">
+        <h2>{t('compose.title')}</h2>
+        <button type="button" class="icon" aria-pressed={wide()} aria-label={t('compose.wide')} title={t('compose.wide')} onClick={() => setWide(!wide())}>
+          ⤢
+        </button>
+        <button type="button" class="icon" disabled={busy()} aria-label={t('compose.close')} title={t('compose.close')} onClick={() => void close()}>
+          ✕
+        </button>
+      </header>
+      <Show when={props.start.warning}>
+        <p class="note">{props.start.warning}</p>
+      </Show>
+      <p class="line-field from">
+        <span>{t('compose.from')}</span>
+        <output>{props.from}</output>
+      </p>
+      <div class="to-line">
+        <AddressField api={props.api} name="to" label={t('compose.to')} value={to()} onValue={setTo} />
+        <Show when={!copies()}>
+          <button type="button" class="quiet" onClick={() => setCopies(true)}>
+            {t('compose.copies')}
+          </button>
+        </Show>
+      </div>
+      <Show when={copies()}>
+        <AddressField api={props.api} name="cc" label={t('compose.cc')} value={cc()} onValue={setCc} />
+        <AddressField api={props.api} name="bcc" label={t('compose.bcc')} value={bcc()} onValue={setBcc} />
+      </Show>
+      <label class="line-field">
         <span>{t('compose.subject')}</span>
         <input name="subject" value={subject()} onInput={(e) => setSubject(e.currentTarget.value)} />
       </label>
-      <label>
-        <span>{t('compose.text')}</span>
-        <textarea name="text" rows="12" value={text()} onInput={(e) => setText(e.currentTarget.value)} />
-      </label>
+      <textarea class="body" name="text" rows="14" aria-label={t('compose.text')} value={text()} onInput={(e) => setText(e.currentTarget.value)} />
       <Show when={error() !== ''}>
         <p class="error" role="alert">
           {error()}
@@ -153,14 +229,15 @@ export const Compose: Component<{ api: Api; start: Start; onClose: () => void; o
           {t('compose.saved')}
         </p>
       </Show>
-      <div class="row">
+      <div class="toolbar">
         <button type="submit" class="primary" disabled={busy()}>
-          {busy() ? t('compose.sending') : t('compose.send')}
+          {sending() ? t('compose.sending') : t('compose.send')}
         </button>
-        <button type="button" disabled={busy()} onClick={() => void save()}>
+        <button type="button" disabled={busy()} onClick={() => void work(keep)}>
           {t('compose.save')}
         </button>
-        <button type="button" onClick={props.onClose}>
+        <span class="spacer" />
+        <button type="button" class="danger" disabled={busy()} onClick={discard}>
           {t('compose.cancel')}
         </button>
       </div>
