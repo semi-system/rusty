@@ -2,7 +2,7 @@ import { createEffect, createSignal, For, onCleanup, onMount, Show, type Compone
 import { addressesOf, type Api, type Contact } from './api';
 import { Editor } from './Editor';
 import { fromText, pictures, placed, quoted, toBlocks, toText, type Block } from './rich';
-import { MAX_FILE_BYTES, MAX_FILES, readFile, type Draftfile } from './files';
+import { likelyRefused, MAX_FILE_BYTES, MAX_FILES, readFile, type Draftfile } from './files';
 import { size } from './format';
 import { errorText } from './errors';
 import { t } from './i18n';
@@ -25,20 +25,26 @@ export interface Start {
   draftId?: number;
 }
 
-/** The part of an address field the person is typing now: what follows the last comma or semicolon. */
-function lastPart(value: string): string {
-  return value.split(/[,;]/).pop()?.trim() ?? '';
+/** Whether a quote or an angle bracket of the text is still open: a comma there is part of a name. */
+function open(value: string): boolean {
+  return (value.split('"').length - 1) % 2 === 1 || value.lastIndexOf('<') > value.lastIndexOf('>');
 }
 
-/** An address field that offers the contacts of the person while they type (two characters or more, after a short pause). A suggestion puts its address in place of the part being typed. */
+/**
+ * The recipients of one line as separate chips, with the text being typed after them. A comma, a semicolon, Enter, a space after an address or leaving the field makes a chip; Backspace in the empty field takes the
+ * last one off. The contacts of the person are offered while they type (two characters or more, after a short pause). The value is the chips and the typed text joined by commas.
+ */
 const AddressField: Component<{ api: Api; name: string; label: string; value: string; onValue: (v: string) => void }> = (props) => {
+  const [chips, setChips] = createSignal(addressesOf(props.value));
+  const [typed, setTyped] = createSignal('');
   const [items, setItems] = createSignal<Contact[]>([]);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let latest = 0;
+  let input: HTMLInputElement | undefined;
   onCleanup(() => clearTimeout(timer));
   const ask = (value: string) => {
     clearTimeout(timer);
-    const q = lastPart(value);
+    const q = value.trim();
     const mine = ++latest;
     if (q.length < 2) {
       setItems([]);
@@ -55,27 +61,79 @@ const AddressField: Component<{ api: Api; name: string; label: string; value: st
       );
     }, 200);
   };
+  const set = (list: string[], text: string) => {
+    setChips([...new Set(list)]);
+    setTyped(text);
+    if (input) input.value = text;
+    props.onValue([...chips(), ...(text === '' ? [] : [text])].join(', '));
+  };
+  const type = (value: string) => {
+    const done = /[,;]\s*$/.test(value) || /^\s*[^\s<>"]+@[^\s<>"]+\s$/.test(value);
+    if (!open(value) && done) {
+      set([...chips(), ...addressesOf(value)], '');
+      ask('');
+      return;
+    }
+    // Several pasted at once: all but the last are done.
+    const cut = Math.max(value.lastIndexOf(','), value.lastIndexOf(';'));
+    const head = cut < 0 ? '' : value.slice(0, cut);
+    const split = cut >= 0 && !open(head);
+    const rest = split ? value.slice(cut + 1).trimStart() : value;
+    set(split ? [...chips(), ...addressesOf(head)] : chips(), rest);
+    ask(rest);
+  };
+  const finish = () => {
+    if (typed().trim() === '') return;
+    set([...chips(), ...addressesOf(typed())], '');
+    ask('');
+  };
   const pick = (c: Contact) => {
-    const cut = Math.max(props.value.lastIndexOf(','), props.value.lastIndexOf(';')) + 1;
-    const head = props.value.slice(0, cut).trimEnd();
-    props.onValue(`${head === '' ? '' : `${head} `}${c.email}, `);
-    latest++;
-    setItems([]);
+    set([...chips(), c.email], '');
+    ask('');
+    input?.focus();
   };
   return (
-    <div class="field">
-      <label>
-        <span>{props.label}</span>
+    <div
+      class="field"
+      onFocusOut={(e) => {
+        // Moving to a suggestion keeps what is typed: the suggestion replaces it.
+        if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) finish();
+      }}
+    >
+      <div class="chips" onClick={() => input?.focus()}>
+        <span class="label" aria-hidden="true">
+          {props.label}
+        </span>
+        <For each={chips()}>
+          {(address) => (
+            <span class="chip" classList={{ bad: !address.includes('@') }}>
+              <span class="initial" aria-hidden="true">
+                {address.charAt(0).toUpperCase()}
+              </span>
+              <span class="address">{address}</span>
+              <button type="button" aria-label={t('compose.removeFile', { name: address })} onClick={() => set(chips().filter((x) => x !== address), typed())}>
+                ✕
+              </button>
+            </span>
+          )}
+        </For>
         <input
+          ref={(el) => (input = el)}
           name={props.name}
+          aria-label={props.label}
           autocomplete="off"
-          value={props.value}
-          onInput={(e) => {
-            props.onValue(e.currentTarget.value);
-            ask(e.currentTarget.value);
+          onInput={(e) => type(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.isComposing) {
+              e.preventDefault();
+              finish();
+            } else if (e.key === 'Backspace' && typed() === '' && chips().length > 0) {
+              e.preventDefault();
+              set(chips().slice(0, -1), '');
+            }
           }}
         />
-      </label>
+      </div>
       <Show when={items().length > 0}>
         <ul class="suggestions" aria-label={t('compose.suggestions')}>
           <For each={items()}>
@@ -379,6 +437,11 @@ const submit = (e: SubmitEvent) => {    e.preventDefault();    send();  };  cons
             )}
           </For>
         </ul>
+      </Show>
+      <Show when={files().some(likelyRefused)}>
+        <p class="error" role="status">
+          {t('compose.riskyFiles', { names: files().filter(likelyRefused).map((f) => f.name).join(', ') })}
+        </p>
       </Show>
       <Show when={error() !== ''}>
         <p class="error" role="alert">

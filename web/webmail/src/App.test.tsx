@@ -119,7 +119,8 @@ describe('the webmail page', () => {
     fireEvent.click(await screen.findByText('Lunch'));
     fireEvent.click(await screen.findByText(en['action.reply']));
     const to = (await screen.findByLabelText(en['compose.to'])) as HTMLInputElement;
-    expect(to.value).toBe('bob@one.test');
+    expect(to.value).toBe('');
+    expect(screen.getByRole('button', { name: en['compose.removeFile'].replace('{name}', 'bob@one.test') })).toBeTruthy();
     expect((screen.getByLabelText(en['compose.subject']) as HTMLInputElement).value).toBe('Re: Lunch');
     fireEvent.click(screen.getByText(en['compose.send']));
     await waitFor(() => expect(a.send).toHaveBeenCalled());
@@ -144,8 +145,40 @@ describe('the webmail page', () => {
     const pick = await screen.findByText('Ada Lovelace <ada@example.org>');
     expect(contacts).toHaveBeenCalledWith('ad');
     fireEvent.click(pick);
-    expect((screen.getByLabelText(en['compose.to']) as HTMLInputElement).value).toBe('bob@one.test, ada@example.org, ');
+    expect((screen.getByLabelText(en['compose.to']) as HTMLInputElement).value).toBe('');
+    expect([...document.querySelectorAll('.chip .address')].map((c) => c.textContent)).toEqual(['bob@one.test', 'ada@example.org']);
     expect(screen.queryByText('Ada Lovelace <ada@example.org>')).toBeNull();
+  });
+
+  it('keeps the recipients apart as chips: made by a separator or Enter, taken off by Backspace, all of them sent', async () => {
+    const a = api({ me: vi.fn().mockResolvedValue({ address: 'alice@one.test', csrf: 'tok' }) });
+    render(() => <App api={a} />);
+    fireEvent.click(await screen.findByText(en['compose.new']));
+    const to = (await screen.findByLabelText(en['compose.to'])) as HTMLInputElement;
+    const chips = () => [...document.querySelectorAll('.chip .address')].map((c) => c.textContent);
+    fireEvent.input(to, { target: { value: 'bob@one.test ' } });
+    fireEvent.input(to, { target: { value: '"Doe, Jane" <jane@one.test>, wrong,' } });
+    expect(chips()).toEqual(['bob@one.test', 'jane@one.test', 'wrong']);
+    fireEvent.keyDown(to, { key: 'Backspace' });
+    fireEvent.input(to, { target: { value: 'carol@one.test' } });
+    fireEvent.keyDown(to, { key: 'Enter' });
+    expect(chips()).toEqual(['bob@one.test', 'jane@one.test', 'carol@one.test']);
+    expect(a.send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText(en['compose.send']));
+    await waitFor(() => expect(a.send).toHaveBeenCalledWith(expect.objectContaining({ to: ['bob@one.test', 'jane@one.test', 'carol@one.test'] })));
+  });
+
+  it('has no entry for what was sent: only for what has not gone; Refresh reads the folder again', async () => {
+    const outbox = vi.fn().mockResolvedValue([{ id: 1, subject: 'Gone', recipients: ['bob@one.test'], state: 'sent', error: null, created: 1, finished: 2 }]);
+    const a = api({ me: vi.fn().mockResolvedValue({ address: 'alice@one.test', csrf: 'tok' }), outbox });
+    render(() => <App api={a} />);
+    await screen.findByText('Lunch');
+    expect(screen.queryByText(en['folder.outbox'])).toBeNull();
+    outbox.mockResolvedValue([{ id: 2, subject: 'Stuck', recipients: ['bob@one.test'], state: 'failed', error: 'refused', created: 1, finished: 2 }]);
+    const before = vi.mocked(a.messages).mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: en['action.refresh'] }));
+    await waitFor(() => expect(vi.mocked(a.messages).mock.calls.length).toBeGreaterThan(before));
+    expect(await screen.findByText(en['folder.outbox'])).toBeTruthy();
   });
 
   it('a failing contact search is no error of the form: the field just offers nothing', async () => {

@@ -4,12 +4,13 @@ import { errorText } from './errors';
 import { when } from './format';
 import { t, tFor } from './i18n';
 
-/** What was sent lately and how it went. A message that is still waiting, or did not go, can be withdrawn. */
-export const Outbox: Component<{ api: Api }> = (props) => {
-  const [items, { refetch }] = createResource(() => props.api.outbox());
+/** What has not gone: waiting, scheduled or failed (what went is in Sent). It can be withdrawn. */
+export const Outbox: Component<{ api: Api; onChange: () => void }> = (props) => {
+  const [items, { refetch }] = createResource(async () => (await props.api.outbox()).filter((i) => i.state !== 'sent'));
   const withdraw = async (id: number) => {
     await props.api.withdraw(id);
     await refetch();
+    props.onChange();
   };
   return (
     <section class="outbox" aria-label={t('outbox.title')}>
