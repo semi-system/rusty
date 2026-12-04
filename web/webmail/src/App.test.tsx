@@ -381,6 +381,23 @@ describe('the webmail page', () => {
     localStorage.clear();
   });
 
+  it('schedules a message for a later time, and refuses a time that has passed', async () => {
+    const a = signedIn();
+    render(() => <App api={a} />);
+    fireEvent.click(await screen.findByText(en['compose.new']));
+    fireEvent.input(await screen.findByLabelText(en['compose.to']), { target: { value: 'bob@one.test' } });
+    fireEvent.click(screen.getByRole('button', { name: en['compose.schedule'] }));
+    const at = screen.getByLabelText(en['compose.scheduleAt']);
+    fireEvent.input(at, { target: { value: '2001-01-01T10:00' } });
+    fireEvent.click(screen.getByText(en['compose.scheduleSend']));
+    expect((await screen.findByRole('alert')).textContent).toBe(en['compose.schedulePast']);
+    expect(a.send).not.toHaveBeenCalled();
+    fireEvent.input(at, { target: { value: '2099-01-01T10:00' } });
+    fireEvent.click(screen.getByText(en['compose.scheduleSend']));
+    await waitFor(() => expect(a.send).toHaveBeenCalledWith(expect.objectContaining({ send_at: Math.floor(new Date('2099-01-01T10:00').getTime() / 1000) })));
+    expect(await screen.findByText(en['compose.scheduled'])).toBeTruthy();
+  });
+
   it('forwards the open message to nobody yet, under a subject of its own', async () => {
     render(() => <App api={signedIn()} />);
     fireEvent.click(await screen.findByText('Lunch'));

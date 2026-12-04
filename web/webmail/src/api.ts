@@ -75,6 +75,8 @@ export interface OutboxItem {
   error: string | null;
   created: number;
   finished: number | null;
+  /** A scheduled message is not sent before this time. */
+  send_at?: number | null;
 }
 /** A file of a message being written: a new one with its bytes (base64), or one a message of the person already has. */
 export type FileRef = { message: number; part: number } | { name: string; content_type: string; data: string };
@@ -89,6 +91,8 @@ export interface Draft {
   attachments?: FileRef[];
   /** The text with its formatting. */
   rich?: Block[];
+  /** Send at this time (unix seconds) instead of now. */
+  send_at?: number;
   /// The draft this was made from; it is removed when the message is queued.
   draft_id?: number;
 }

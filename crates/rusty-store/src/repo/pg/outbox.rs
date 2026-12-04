@@ -23,19 +23,20 @@ fn item(x: &sqlx::postgres::PgRow) -> std::result::Result<OutboxItem, sqlx::Erro
         error: x.try_get(8)?,
         created_at: x.try_get(9)?,
         finished_at: x.try_get(10)?,
+        send_after: x.try_get(11)?,
     })
 }
 
 #[async_trait]
 impl OutboxRepo for PgRepo {
-    async fn enqueue(&self, account: AccountId, sender: &str, blob_hash: &str, size: i64, recipients: &[String], subject: &str) -> Result<i64> {
+    async fn enqueue(&self, account: AccountId, sender: &str, blob_hash: &str, size: i64, recipients: &[String], subject: &str, send_after: Option<i64>) -> Result<i64> {
         let waiting: i64 = sqlx::query_scalar(r(sql::COUNT_QUEUED)).bind(account.0).fetch_one(self.store.pool()).await.map_err(map_db_error)?;
         if waiting >= MAX_QUEUED_PER_ACCOUNT {
             return Err(Error::Quota("outbox".into()));
         }
         let json = serde_json::to_string(recipients).map_err(|_| Error::Invalid("recipients".into()))?;
         let subject: String = subject.chars().take(200).collect();
-        sqlx::query_scalar(r(sql::ENQUEUE)).bind(account.0).bind(sender).bind(blob_hash).bind(size).bind(json).bind(subject).fetch_one(self.store.pool()).await.map_err(map_db_error)
+        sqlx::query_scalar(r(sql::ENQUEUE)).bind(account.0).bind(sender).bind(blob_hash).bind(size).bind(json).bind(subject).bind(send_after).fetch_one(self.store.pool()).await.map_err(map_db_error)
     }
 
     async fn list(&self, account: AccountId, limit: i64) -> Result<Vec<OutboxItem>> {

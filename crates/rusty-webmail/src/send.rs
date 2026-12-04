@@ -17,6 +17,7 @@ use crate::mail;
 use crate::rich;
 
 const OUTBOX_PAGE: i64 = 50;
+const MAX_SCHEDULE_SECS: i64 = 366 * 24 * 3600;
 
 fn json<T: Serialize>(status: u16, v: &T) -> Response {
     Response::json(status, v).with_header("cache-control", "no-store")
@@ -99,6 +100,8 @@ struct SendBody {
     rich: Option<Vec<rich::Block>>,
     /// The draft this message was made from: it is removed once the message is queued.
     draft_id: Option<i64>,
+    /// Send at this time (unix seconds) instead of now.
+    send_at: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -123,7 +126,14 @@ async fn send(app: &WebmailApp, req: Request) -> Response {
         h => h.flatten(),
     };
     let draft = Draft { to: b.to, cc: b.cc, bcc: b.bcc, subject: b.subject, text: b.text, html, in_reply_to: b.in_reply_to, attachments };
-    let composed = match compose::build(&session.address, &draft, compose::now()) {
+    let now = compose::now();
+    // A time that has just passed is now; one further than a year away is a mistake.
+    if b.send_at.is_some_and(|t| t > now.saturating_add(MAX_SCHEDULE_SECS)) {
+        return error(400, "invalid");
+    }
+    let send_after = b.send_at.filter(|t| *t > now);
+    // The date of a scheduled message is the time it leaves.
+    let composed = match compose::build(&session.address, &draft, send_after.unwrap_or(now)) {
         Ok(c) => c,
         Err(Invalid::NoRecipient) => return error(400, "no_recipient"),
         Err(Invalid::TooManyRecipients) => return error(400, "too_many_recipients"),
@@ -139,7 +149,7 @@ async fn send(app: &WebmailApp, req: Request) -> Response {
         Ok(h) => h,
         Err(_) => return error(503, "busy"),
     };
-    match app.outbox.enqueue(session.account_id(), &session.address, blob.as_str(), size, &composed.recipients, &composed.subject).await {
+    match app.outbox.enqueue(session.account_id(), &session.address, blob.as_str(), size, &composed.recipients, &composed.subject, send_after).await {
         Ok(id) => {
             if let Some(d) = draft_id {
                 remove_draft(app, session.account_id(), d).await;
@@ -162,6 +172,7 @@ struct OutboxJson {
     error: Option<String>,
     created: i64,
     finished: Option<i64>,
+    send_at: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -181,7 +192,7 @@ async fn outbox(app: &WebmailApp, req: Request) -> Response {
             &OutboxList {
                 items: items
                     .into_iter()
-                    .map(|i| OutboxJson { id: i.id, subject: i.subject, recipients: i.recipients, state: i.state, error: i.error, created: i.created_at, finished: i.finished_at })
+                    .map(|i| OutboxJson { id: i.id, subject: i.subject, recipients: i.recipients, state: i.state, error: i.error, created: i.created_at, finished: i.finished_at, send_at: i.send_after })
                     .collect(),
             },
         ),

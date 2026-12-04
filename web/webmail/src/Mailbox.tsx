@@ -307,9 +307,9 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
               from={props.address}
               start={start()}
               onClose={() => void composed()}
-              onSent={() => {
+              onSent={(scheduled) => {
                 setComposing(null);
-                setNotice(t('compose.queued'));
+                setNotice(t(scheduled ? 'compose.scheduled' : 'compose.queued'));
                 setTimeout(() => setNotice(''), 6000);
               }}
             />

@@ -409,6 +409,7 @@ COLUMN webmail_outbox.state text nullable=NO identity=NO/ collation=C default='q
 COLUMN webmail_outbox.error text nullable=YES identity=NO/ collation=C default=
 COLUMN webmail_outbox.created_at bigint nullable=NO identity=NO/ collation= default=
 COLUMN webmail_outbox.finished_at bigint nullable=YES identity=NO/ collation= default=
+COLUMN webmail_outbox.send_after bigint nullable=YES identity=NO/ collation= default=
 COLUMN webmail_settings.account_id bigint nullable=NO identity=NO/ collation= default=
 COLUMN webmail_settings.signature text nullable=NO identity=NO/ collation=C default=''::text
 COLUMN webmail_settings.updated_at bigint nullable=NO identity=NO/ collation= default=

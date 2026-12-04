@@ -105,7 +105,9 @@ const remembered = (): boolean => {
   }
 };
 
-export const Compose: Component<{ api: Api; from: string; start: Start; onClose: () => void; onSent: () => void }> = (props) => {
+export const Compose: Component<{ api: Api; from: string; start: Start; onClose: () => void; onSent: (scheduled: boolean) => void }> = (props) => {
+  const [scheduling, setScheduling] = createSignal(false);
+  const [at, setAt] = createSignal('');
   const [to, setTo] = createSignal(props.start.to);
   const [cc, setCc] = createSignal(props.start.cc ?? '');
   const [bcc, setBcc] = createSignal(props.start.bcc ?? '');
@@ -235,21 +237,21 @@ export const Compose: Component<{ api: Api; from: string; start: Start; onClose:
       setBusy(false);
     }
   };
-  const submit = (e: SubmitEvent) => {
-    e.preventDefault();
+  const send = (sendAt?: number) => {
     clearTimeout(timer);
     void work(async () => {
       await saving;
       const id = draftId();
       setSending(true);
       try {
-        await props.api.send({ ...fields(), ...(id === undefined ? {} : { draft_id: id }) });
+        await props.api.send({ ...fields(), ...(id === undefined ? {} : { draft_id: id }), ...(sendAt === undefined ? {} : { send_at: sendAt }) });
       } finally {
         setSending(false);
       }
-      props.onSent();
+      props.onSent(sendAt !== undefined);
     });
   };
+const submit = (e: SubmitEvent) => {    e.preventDefault();    send();  };  const schedule = () => {    const time = new Date(at()).getTime();    if (!(time > Date.now())) {      setError(t('compose.schedulePast'));      return;    }    send(Math.floor(time / 1000));  };
   /** Closes and keeps what was written as a draft; a draft that cannot be saved keeps the form open with the reason. */
   const close = () =>
     work(async () => {
@@ -350,9 +352,23 @@ export const Compose: Component<{ api: Api; from: string; start: Start; onClose:
           {t('compose.saved')}
         </p>
       </Show>
+      <Show when={scheduling()}>
+        <div class="row schedule">
+          <label>
+            <span>{t('compose.scheduleAt')}</span>
+            <input type="datetime-local" value={at()} onInput={(e) => setAt(e.currentTarget.value)} />
+          </label>
+          <button type="button" disabled={busy() || at() === ''} onClick={schedule}>
+            {t('compose.scheduleSend')}
+          </button>
+        </div>
+      </Show>
       <div class="toolbar">
         <button type="submit" class="primary" disabled={busy()}>
           {sending() ? t('compose.sending') : t('compose.send')}
+        </button>
+        <button type="button" class="icon" disabled={busy()} aria-label={t('compose.schedule')} title={t('compose.schedule')} aria-expanded={scheduling()} onClick={() => setScheduling(!scheduling())}>
+          ⏰
         </button>
         <button type="button" disabled={busy()} onClick={() => void work(keep)}>
           {t('compose.save')}

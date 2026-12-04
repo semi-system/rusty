@@ -146,7 +146,8 @@ impl GcRepo for PgRepo {
     }
 
     async fn blob_row_exists(&self, store: StoreId, hash: &BlobHash) -> Result<bool> {
-        sqlx::query_scalar(crate::repo::pg_lit("SELECT EXISTS (SELECT 1 FROM blobs WHERE store_id = $2 AND hash = $1)"))
+        // A message waiting in the outbox of the webmail (a scheduled one may wait for months) has no row here, and keeps its file.
+        sqlx::query_scalar(crate::repo::pg_lit("SELECT EXISTS (SELECT 1 FROM blobs WHERE store_id = $2 AND hash = $1) OR EXISTS (SELECT 1 FROM webmail_outbox WHERE blob_hash = encode($1, 'hex') AND state IN ('queued', 'sending'))"))
             .bind(hash_bytes(hash)?)
             .bind(store.0)
             .fetch_one(self.store.pool())
