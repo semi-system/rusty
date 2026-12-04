@@ -1,5 +1,5 @@
-import { createEffect, createResource, createSignal, For, Show, type Component } from 'solid-js';
-import type { Api, Folder, Item, Message } from './api';
+import { createEffect, createResource, createSignal, For, onCleanup, Show, type Component } from 'solid-js';
+import type { Action, Api, Flags, Folder, Item, Message } from './api';
 import { Compose, type Start } from './Compose';
 import { filesOf } from './files';
 import { forwardStart, replyStart } from './reply';
@@ -14,6 +14,8 @@ import { Settings } from './Settings';
 const OUTBOX = -1;
 /** Likewise the settings page. */
 const SETTINGS = -2;
+/** How often new mail is looked for. */
+const CHECK_MS = 30000;
 /** And the agenda. */
 const AGENDA = -3;
 
@@ -49,6 +51,9 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
   const [error, setError] = createSignal('');
   // Whether the formatted (HTML) version of the open message is shown; a message with no plain text starts with it.
   const [formatted, setFormatted] = createSignal(false);
+  const [search, setSearch] = createSignal('');
+  const [picked, setPicked] = createSignal(new Set<number>());
+  let searchBox: HTMLInputElement | undefined;
 
   const guard = async (work: () => Promise<void>) => {
     setError('');
@@ -59,24 +64,50 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
     }
   };
 
+  /** The first page of the open folder, of the search when there is one. */
   const open = (folder: number) =>
     guard(async () => {
+      if (folder !== current()) setSearch('');
       setCurrent(folder);
       setOpened(null);
+      setPicked(new Set<number>());
       if (folder === OUTBOX || folder === SETTINGS || folder === AGENDA) return;
-      const page = await props.api.messages(folder);
+      const page = await props.api.messages(folder, undefined, search() || undefined);
       setItems(page.items);
       setNext(page.next);
     });
+  const find = (e: SubmitEvent) => {
+    e.preventDefault();
+    const f = current();
+    if (f !== null) void open(f);
+  };
   const more = () =>
     guard(async () => {
       const f = current();
       const n = next();
       if (f === null || n === null) return;
-      const page = await props.api.messages(f, n);
+      const page = await props.api.messages(f, n, search() || undefined);
       setItems([...items(), ...page.items]);
       setNext(page.next);
     });
+  /** Looks for new mail without disturbing what is open: the counts, and what arrived at the top of the open folder. A failure here says nothing. */
+  const check = async () => {
+    if (document.hidden) return;
+    try {
+      await refetchFolders();
+      const f = current();
+      if (f === null || f === OUTBOX || f === SETTINGS || f === AGENDA || search() !== '') return;
+      const page = await props.api.messages(f);
+      if (current() !== f || search() !== '') return;
+      const known = new Set(items().map((i) => i.id));
+      const fresh = page.items.filter((i) => !known.has(i.id));
+      if (fresh.length > 0) setItems([...fresh, ...items()]);
+    } catch {
+      // The next look tries again.
+    }
+  };
+  const timer = setInterval(() => void check(), CHECK_MS);
+  onCleanup(() => clearInterval(timer));
   const read = (id: number) =>
     guard(async () => {
       const m = await props.api.message(id);
@@ -88,20 +119,95 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
         await refetchFolders();
       }
     });
-  const act = (action: 'read' | 'unread' | 'flag' | 'unflag' | 'delete' | 'move', folder?: number) =>
+  /** One action on messages: the list and the open message follow. */
+  const apply = (ids: number[], action: Action, folder?: number) =>
     guard(async () => {
+      if (ids.length === 0) return;
+      await props.api.actions(ids, action, folder);
+      const hit = new Set(ids);
       const m = opened();
-      if (m === null) return;
-      await props.api.actions([m.id], action, folder);
       if (action === 'delete' || action === 'move') {
-        setItems(items().filter((i) => i.id !== m.id));
-        setOpened(null);
+        setItems(items().filter((i) => !hit.has(i.id)));
+        if (m !== null && hit.has(m.id)) setOpened(null);
       } else {
-        setOpened({ ...m, flags: { ...m.flags, seen: action === 'unread' ? false : action === 'read' ? true : m.flags.seen, flagged: action === 'flag' ? true : action === 'unflag' ? false : m.flags.flagged } });
-        setItems(items().map((i) => (i.id === m.id ? { ...i, flags: { ...i.flags, seen: action === 'unread' ? false : action === 'read' ? true : i.flags.seen, flagged: action === 'flag' ? true : action === 'unflag' ? false : i.flags.flagged } } : i)));
+        const change = (f: Flags): Flags => ({ ...f, seen: action === 'unread' ? false : action === 'read' ? true : f.seen, flagged: action === 'flag' ? true : action === 'unflag' ? false : f.flagged });
+        setItems(items().map((i) => (hit.has(i.id) ? { ...i, flags: change(i.flags) } : i)));
+        if (m !== null && hit.has(m.id)) setOpened({ ...m, flags: change(m.flags) });
       }
+      setPicked(new Set<number>());
       await refetchFolders();
     });
+  const act = (action: Action, folder?: number) => {
+    const m = opened();
+    if (m !== null) void apply([m.id], action, folder);
+  };
+  const bulk = (action: Action, folder?: number) => void apply([...picked()], action, folder);
+  const pick = (id: number, on: boolean) => {
+    const next = new Set(picked());
+    if (on) next.add(id);
+    else next.delete(id);
+    setPicked(next);
+  };
+  const role = (name: string) => (folders() ?? []).find((f) => f.role === name);
+  /** The open folder when it is one the person made: only such a folder is renamed or removed. */
+  const own = () => (folders() ?? []).find((f) => f.id === current() && (f.role === '' || ROLE_NAMES[f.role] === undefined));
+  const newFolder = () => {
+    const name = window.prompt(t('folder.newAsk'))?.trim();
+    if (!name) return;
+    void guard(async () => {
+      await props.api.createFolder(name);
+      await refetchFolders();
+    });
+  };
+  const renameFolder = () => {
+    const f = own();
+    const name = f && window.prompt(t('folder.renameAsk'), f.name)?.trim();
+    if (!f || !name || name === f.name) return;
+    void guard(async () => {
+      await props.api.renameFolder(f.id, name);
+      await refetchFolders();
+    });
+  };
+  const removeFolder = () => {
+    const f = own();
+    if (!f || !window.confirm(t('folder.deleteAsk', { name: f.name }))) return;
+    void guard(async () => {
+      await props.api.deleteFolder(f.id);
+      await refetchFolders();
+      const inbox = role('inbox');
+      if (inbox) await open(inbox.id);
+    });
+  };
+  /** The message beside the open one in the list. */
+  const step = (by: number) => {
+    const list = items();
+    const at = list.findIndex((i) => i.id === opened()?.id);
+    const to = list[at < 0 ? 0 : at + by];
+    if (to) void read(to.id);
+  };
+  // Keys of a mail program, when nothing is being typed and nothing is written.
+  const key = (e: KeyboardEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (e.ctrlKey || e.metaKey || e.altKey || composing() !== null || target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+    const done: Record<string, () => void> = {
+      c: () => write(),
+      r: () => answer(false),
+      a: () => answer(true),
+      f: () => forward(),
+      j: () => step(1),
+      k: () => step(-1),
+      Delete: () => act('delete'),
+      '/': () => searchBox?.focus(),
+    };
+    const run = done[e.key];
+    if (run) {
+      e.preventDefault();
+      run();
+    }
+  };
+  window.addEventListener('keydown', key);
+  onCleanup(() => window.removeEventListener('keydown', key));
+  const write = () => setComposing({ to: '', subject: '', text: sign() === '' ? '' : `\n\n${sign()}` });
   const answer = (all: boolean) => {
     const m = opened();
     if (m !== null) setComposing(replyStart(m, props.address, sign(), all, props.api.htmlUrl(m.id)));
@@ -145,11 +251,11 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
   });
 
   return (
-    <div class="mailbox">
+    <div class="mailbox" classList={{ reading: opened() !== null }}>
       <header>
         <strong>{t('app.name')}</strong>
         <span class="who">{props.address}</span>
-        <button type="button" class="primary" onClick={() => setComposing({ to: '', subject: '', text: sign() === '' ? '' : `\n\n${sign()}` })}>
+        <button type="button" class="primary" onClick={write}>
           {t('compose.new')}
         </button>
         <button type="button" onClick={props.onSignOut}>
@@ -186,6 +292,17 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
         <button type="button" class="folder" classList={{ active: current() === SETTINGS }} aria-current={current() === SETTINGS ? 'page' : undefined} onClick={() => void open(SETTINGS)}>
           <span>{t('folder.settings')}</span>
         </button>
+        <button type="button" class="quiet" onClick={newFolder}>
+          {t('folder.new')}
+        </button>
+        <Show when={own()}>
+          <button type="button" class="quiet" onClick={renameFolder}>
+            {t('folder.rename')}
+          </button>
+          <button type="button" class="quiet" onClick={removeFolder}>
+            {t('folder.delete')}
+          </button>
+        </Show>
         <Show when={trash() !== undefined}>
           <button type="button" class="quiet" onClick={() => void emptyTrash()}>
             {t('action.emptyTrash')}
@@ -194,11 +311,44 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
       </nav>
       <Show when={current() !== OUTBOX && current() !== SETTINGS && current() !== AGENDA} fallback={current() === SETTINGS ? <Settings api={props.api} onSignature={() => void refetchSignature()} /> : current() === AGENDA ? <Agenda api={props.api} /> : <Outbox api={props.api} />}>
         <section class="list" aria-label={t('folders')}>
-          <Show when={items().length > 0} fallback={<p class="empty">{t('list.empty')}</p>}>
+          <form class="search" role="search" onSubmit={find}>
+            <input
+              ref={(el) => (searchBox = el)}
+              type="search"
+              aria-label={t('search.label')}
+              placeholder={t('search.label')}
+              value={search()}
+              onInput={(e) => {
+                setSearch(e.currentTarget.value);
+                const f = current();
+                if (e.currentTarget.value === '' && f !== null) void open(f);
+              }}
+            />
+          </form>
+          <Show when={picked().size > 0}>
+            <div class="bulk" role="toolbar" aria-label={t('bulk.title')}>
+              <span>{t('bulk.count', { count: String(picked().size) })}</span>
+              <button type="button" onClick={() => bulk('read')}>
+                {t('action.read')}
+              </button>
+              <button type="button" onClick={() => bulk('unread')}>
+                {t('action.unread')}
+              </button>
+              <select aria-label={t('bulk.move')} onChange={(e) => { const v = Number(e.currentTarget.value); e.currentTarget.value = ''; if (v > 0) bulk('move', v); }}>
+                <option value="">{t('action.move')}</option>
+                <For each={(folders() ?? []).filter((f) => f.id !== current())}>{(f) => <option value={f.id}>{folderName(f)}</option>}</For>
+              </select>
+              <button type="button" class="danger" onClick={() => bulk('delete')}>
+                {t('bulk.delete')}
+              </button>
+            </div>
+          </Show>
+          <Show when={items().length > 0} fallback={<p class="empty">{t(search() === '' ? 'list.empty' : 'search.none')}</p>}>
             <ul>
               <For each={items()}>
                 {(i) => (
                   <li>
+                    <input type="checkbox" class="pick" aria-label={t('bulk.pick', { subject: i.subject })} checked={picked().has(i.id)} onChange={(e) => pick(i.id, e.currentTarget.checked)} />
                     <button type="button" class="item" classList={{ unread: !i.flags.seen, active: opened()?.id === i.id }} onClick={() => void read(i.id)}>
                       <span class="line">
                         <span class="from">{i.from}</span>
@@ -224,6 +374,9 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
           <Show when={opened()} fallback={<p class="empty">{t('message.select')}</p>}>
             {(m) => (
               <>
+                <button type="button" class="quiet back" onClick={() => setOpened(null)}>
+                  {t('message.back')}
+                </button>
                 <h2>{m().subject === '' ? t('list.nosubject') : m().subject}</h2>
                 <dl>
                   <dt>{t('message.from')}</dt>
@@ -250,18 +403,33 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
                   <button type="button" onClick={forward}>
                     {t('action.forward')}
                   </button>
-                  <button type="button" onClick={() => void act(m().flags.seen ? 'unread' : 'read')}>
+                  <button type="button" onClick={() => act(m().flags.seen ? 'unread' : 'read')}>
                     {m().flags.seen ? t('action.unread') : t('action.read')}
                   </button>
-                  <button type="button" onClick={() => void act(m().flags.flagged ? 'unflag' : 'flag')}>
+                  <button type="button" onClick={() => act(m().flags.flagged ? 'unflag' : 'flag')}>
                     {m().flags.flagged ? t('action.unflag') : t('action.flag')}
                   </button>
-                  <select aria-label={t('action.move')} onChange={(e) => { const v = Number(e.currentTarget.value); e.currentTarget.value = ''; if (v > 0) void act('move', v); }}>
+                  <select aria-label={t('action.move')} onChange={(e) => { const v = Number(e.currentTarget.value); e.currentTarget.value = ''; if (v > 0) act('move', v); }}>
                     <option value="">{t('action.move')}</option>
                     <For each={(folders() ?? []).filter((f) => f.id !== m().folder)}>{(f) => <option value={f.id}>{folderName(f)}</option>}</For>
                   </select>
-                  <button type="button" class="danger" onClick={() => void act('delete')}>
+                  <button type="button" class="danger" onClick={() => act('delete')}>
                     {t('action.delete')}
+                  </button>
+                  <Show when={role('archive') && role('archive')!.id !== m().folder}>
+                    <button type="button" onClick={() => act('move', role('archive')!.id)}>
+                      {t('action.archive')}
+                    </button>
+                  </Show>
+                  <Show when={role('spam')}>
+                    {(spam) => (
+                      <button type="button" onClick={() => act('move', spam().id === m().folder ? role('inbox')!.id : spam().id)}>
+                        {t(spam().id === m().folder ? 'action.notSpam' : 'action.spam')}
+                      </button>
+                    )}
+                  </Show>
+                  <button type="button" onClick={() => window.print()}>
+                    {t('action.print')}
                   </button>
                   <a href={props.api.rawUrl(m().id)} download="">
                     {t('message.original')}

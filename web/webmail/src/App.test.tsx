@@ -45,6 +45,9 @@ function api(over: Partial<Api> = {}): Api {
     message: vi.fn().mockResolvedValue(message),
     actions: vi.fn().mockResolvedValue({ applied: 1, missing: [] }),
     emptyFolder: vi.fn().mockResolvedValue(undefined),
+    createFolder: vi.fn().mockResolvedValue(undefined),
+    renameFolder: vi.fn().mockResolvedValue(undefined),
+    deleteFolder: vi.fn().mockResolvedValue(undefined),
     send: vi.fn().mockResolvedValue({ id: 9 }),
     outbox: vi.fn().mockResolvedValue([]),
     withdraw: vi.fn().mockResolvedValue(undefined),
@@ -95,7 +98,7 @@ describe('the webmail page', () => {
     fireEvent.click(await screen.findByText('Lunch'));
     expect(await screen.findByText(/Bring cash/)).toBeTruthy();
     await waitFor(() => expect(a.actions).toHaveBeenCalledWith([2], 'read'));
-    expect(a.messages).toHaveBeenCalledWith(1);
+    expect(a.messages).toHaveBeenCalledWith(1, undefined, undefined);
   });
 
   it('writes a reply to the sender with the message it answers, and says the message is queued', async () => {
@@ -426,6 +429,39 @@ describe('the webmail page', () => {
     expect(document.querySelector('.rich img')).toBeNull();
     vi.unstubAllGlobals();
     localStorage.clear();
+  });
+
+  it('searches the open folder, acts on several messages at once, and answers to the keys', async () => {
+    const a = signedIn();
+    render(() => <App api={a} />);
+    await screen.findByText('Lunch');
+    const box = screen.getByLabelText(en['search.label']) as HTMLInputElement;
+    fireEvent.input(box, { target: { value: 'lun' } });
+    fireEvent.submit(box.closest('form') as HTMLFormElement);
+    await waitFor(() => expect(a.messages).toHaveBeenLastCalledWith(1, undefined, 'lun'));
+    await screen.findByText('Hello');
+    for (const c of screen.getAllByRole('checkbox')) fireEvent.click(c);
+    fireEvent.click(screen.getByText(en['bulk.delete']));
+    await waitFor(() => expect(a.actions).toHaveBeenCalledWith([2, 1], 'delete', undefined));
+    await waitFor(() => expect(screen.queryByText('Hello')).toBeNull());
+    // A key typed into a field is text; elsewhere it is a command.
+    fireEvent.keyDown(box, { key: 'c' });
+    expect(screen.queryByLabelText(en['compose.to'])).toBeNull();
+    fireEvent.keyDown(document.body, { key: 'c' });
+    expect(await screen.findByLabelText(en['compose.to'])).toBeTruthy();
+  });
+
+  it('makes a folder, and offers to rename or remove only a folder of the person', async () => {
+    vi.stubGlobal('prompt', vi.fn().mockReturnValue('Receipts'));
+    const a = signedIn({ folders: vi.fn().mockResolvedValue([...folders, { id: 9, name: 'Work', role: '', parent: null, messages: 0, unseen: 0 }]) });
+    render(() => <App api={a} />);
+    await screen.findByText('Lunch');
+    expect(screen.queryByText(en['folder.delete'])).toBeNull();
+    fireEvent.click(screen.getByText(en['folder.new']));
+    await waitFor(() => expect(a.createFolder).toHaveBeenCalledWith('Receipts'));
+    fireEvent.click(screen.getAllByText('Work')[0]!);
+    expect(await screen.findByText(en['folder.delete'])).toBeTruthy();
+    vi.unstubAllGlobals();
   });
 
   it('forwards the open message to nobody yet, under a subject of its own', async () => {
