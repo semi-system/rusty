@@ -8,6 +8,7 @@ export const en = {
   'signin.busy': 'Signing in…',
   'signin.code': 'Code from your authenticator app (or a recovery code)',
   signout: 'Sign out',
+  'theme.dark': 'Dark mode',
   loading: 'Loading…',
   folders: 'Folders',
   'folder.inbox': 'Inbox',

@@ -10,6 +10,7 @@ import { Outbox } from './Outbox';
 import { Agenda } from './Agenda';
 import { Settings } from './Settings';
 import { Icon, type IconName } from './Icon';
+import { dark, toggleTheme } from './theme';
 
 /** The outbox is not a folder of the server; it is listed next to them. */
 const OUTBOX = -1;
@@ -305,6 +306,9 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
           </span>
           <span class="address">{props.address}</span>
         </span>
+        <button type="button" class="out" aria-label={t('theme.dark')} title={t('theme.dark')} aria-pressed={dark()} onClick={toggleTheme}>
+          <Icon name={dark() ? 'sun' : 'moon'} />
+        </button>
         <button type="button" class="out" onClick={props.onSignOut}>
           {t('signout')}
         </button>

@@ -7,6 +7,8 @@
   --line: #dbe2ea;
   --accent: #1463b8;
   --accent-ink: #ffffff;
+  --bar: #1463b8;
+  --bar-ink: #ffffff;
   --soft: #e3effc;
   --hover: #f1f5fa;
   --unread: #1463b8;
@@ -17,6 +19,22 @@
   font-family: 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
   font-size: 15px;
   line-height: 1.45;
+}
+:root[data-theme='dark'] {
+  --bg: #0f141a;
+  --panel: #1a222b;
+  --ink: #e6ebf0;
+  --muted: #98a5b3;
+  --line: #2c3742;
+  --accent: #6cb2f5;
+  --accent-ink: #08192b;
+  --bar: #123a63;
+  --soft: #1f3750;
+  --hover: #222d38;
+  --unread: #6cb2f5;
+  --danger: #ff8a8d;
+  --focus: #ffb347;
+  color-scheme: dark;
 }
 * {
   box-sizing: border-box;
@@ -135,8 +153,8 @@ label > span {
   gap: 1rem;
   margin: 0 -0.6rem;
   padding: 0.55rem 1rem;
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--bar);
+  color: var(--bar-ink);
 }
 .brand {
   display: flex;
@@ -170,7 +188,10 @@ header .search input {
 header button.out {
   background: none;
   border-color: rgb(255 255 255 / 0.55);
-  color: var(--accent-ink);
+  color: var(--bar-ink);
+}
+header button.out[aria-pressed='true'] {
+  background: rgb(255 255 255 / 0.15);
 }
 header button.out:hover {
   background: rgb(255 255 255 / 0.15);
