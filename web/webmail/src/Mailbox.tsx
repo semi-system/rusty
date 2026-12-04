@@ -1,6 +1,7 @@
 import { createEffect, createResource, createSignal, For, Show, type Component } from 'solid-js';
 import type { Api, Folder, Item, Message } from './api';
 import { Compose, type Start } from './Compose';
+import { forwardStart, replyStart } from './reply';
 import { errorText } from './errors';
 import { size, when } from './format';
 import { t, type MessageKey } from './i18n';
@@ -100,15 +101,22 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
       }
       await refetchFolders();
     });
-  const reply = () => {
+  const answer = (all: boolean) => {
     const m = opened();
-    if (m === null) return;
-    const quoted = m.text
-      .split('\n')
-      .map((l) => `> ${l}`)
-      .join('\n');
-    setComposing({ to: m.from, subject: m.subject.toLowerCase().startsWith('re:') ? m.subject : t('compose.replyPrefix') + m.subject, text: `\n\n${sign()}\n${t('compose.quote', { from: m.from })}\n${quoted}\n`, inReplyTo: m.message_id });
+    if (m !== null) setComposing(replyStart(m, props.address, sign(), all));
   };
+  const forward = () => {
+    const m = opened();
+    if (m !== null) setComposing(forwardStart(m, sign()));
+  };
+  /** The composer was closed: the folder counts change, and the Drafts list when it is the one shown. */
+  const composed = () =>
+    guard(async () => {
+      setComposing(null);
+      await refetchFolders();
+      const f = current();
+      if (f !== null && (folders() ?? []).some((x) => x.id === f && x.role === 'drafts')) await open(f);
+    });
   /** A message of the Drafts folder opens in the composer as it was saved. */
   const edit = () => {
     const m = opened();
@@ -232,11 +240,17 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
                       {t('action.edit')}
                     </button>
                   </Show>
-                  <button type="button" onClick={reply}>
+                  <button type="button" onClick={() => answer(false)}>
                     {t('action.reply')}
                   </button>
+                  <button type="button" onClick={() => answer(true)}>
+                    {t('action.replyAll')}
+                  </button>
+                  <button type="button" onClick={forward}>
+                    {t('action.forward')}
+                  </button>
                   <button type="button" onClick={() => void act(m().flags.seen ? 'unread' : 'read')}>
-                    {m().flags.seen ? t('action.unread') : t('action.flag')}
+                    {m().flags.seen ? t('action.unread') : t('action.read')}
                   </button>
                   <button type="button" onClick={() => void act(m().flags.flagged ? 'unflag' : 'flag')}>
                     {m().flags.flagged ? t('action.unflag') : t('action.flag')}
@@ -289,8 +303,9 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
           <div class="overlay">
             <Compose
               api={props.api}
+              from={props.address}
               start={start()}
-              onClose={() => setComposing(null)}
+              onClose={() => void composed()}
               onSent={() => {
                 setComposing(null);
                 setNotice(t('compose.queued'));

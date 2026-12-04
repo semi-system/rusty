@@ -314,7 +314,29 @@ export function createApi(doFetch: Fetch = (i, init) => fetch(i, init)): Api {
   };
 }
 
-/** The addresses of a field: split at commas, semicolons and white space; empty parts dropped. */
+/**
+ * The addresses of a field or of a header: entries are split at commas and semicolons that are not inside quotes or angle brackets; an entry written as `Name <address>` gives the address, any other is split
+ * at white space (addresses typed one after the other).
+ */
 export function addressesOf(field: string): string[] {
-  return field.split(/[\s,;]+/).filter((a) => a !== '');
+  const entries: string[] = [];
+  let entry = '';
+  let quoted = false;
+  let angled = false;
+  for (const c of field) {
+    if (c === '"') quoted = !quoted;
+    else if (!quoted && c === '<') angled = true;
+    else if (!quoted && c === '>') angled = false;
+    if (!quoted && !angled && (c === ',' || c === ';')) {
+      entries.push(entry);
+      entry = '';
+    } else {
+      entry += c;
+    }
+  }
+  entries.push(entry);
+  return entries.flatMap((e) => {
+    const inside = /<([^<>]*)>/.exec(e);
+    return (inside ? [inside[1]!.trim()] : e.split(/\s+/)).filter((a) => a !== '');
+  });
 }

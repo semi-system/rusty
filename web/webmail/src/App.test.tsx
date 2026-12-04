@@ -308,6 +308,53 @@ describe('the webmail page', () => {
     await waitFor(() => expect(screen.queryByText('abcd-efgh-jkmn-pqrs')).toBeNull());
   });
 
+  const signedIn = (over: Partial<Api> = {}) => api({ me: vi.fn().mockResolvedValue({ address: 'alice@one.test', csrf: 'tok' }), ...over });
+
+  it('saves the draft by itself after a pause, each save replacing the one before', async () => {
+    const saveDraft = vi.fn().mockResolvedValueOnce({ id: 77 }).mockResolvedValueOnce({ id: 78 });
+    render(() => <App api={signedIn({ saveDraft })} />);
+    fireEvent.click(await screen.findByText(en['compose.new']));
+    const subject = await screen.findByLabelText(en['compose.subject']);
+    fireEvent.input(subject, { target: { value: 'One' } });
+    expect(saveDraft).not.toHaveBeenCalled();
+    await waitFor(() => expect(saveDraft).toHaveBeenCalledWith(expect.objectContaining({ subject: 'One' }), undefined), { timeout: 5000 });
+    await screen.findByText(en['compose.saved']);
+    fireEvent.input(subject, { target: { value: 'Two' } });
+    await waitFor(() => expect(saveDraft).toHaveBeenCalledWith(expect.objectContaining({ subject: 'Two' }), 77), { timeout: 5000 });
+  }, 15000);
+
+  it('keeps what was written on Close, and throws it away on Discard only after asking', async () => {
+    const a = signedIn();
+    render(() => <App api={a} />);
+    fireEvent.click(await screen.findByText(en['compose.new']));
+    fireEvent.input(await screen.findByLabelText(en['compose.subject']), { target: { value: 'Keep me' } });
+    fireEvent.click(screen.getByRole('button', { name: en['compose.close'] }));
+    await waitFor(() => expect(screen.queryByLabelText(en['compose.subject'])).toBeNull());
+    expect(a.saveDraft).toHaveBeenCalledWith(expect.objectContaining({ subject: 'Keep me' }), undefined);
+
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    vi.stubGlobal('confirm', confirm);
+    fireEvent.click(screen.getByText(en['compose.new']));
+    fireEvent.input(await screen.findByLabelText(en['compose.subject']), { target: { value: 'Drop me' } });
+    fireEvent.click(screen.getByText(en['compose.save']));
+    await screen.findByText(en['compose.saved']);
+    await waitFor(() => expect((screen.getByText(en['compose.cancel']) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByText(en['compose.cancel']));
+    expect(screen.getByLabelText(en['compose.subject']), 'refused: the form stays').toBeTruthy();
+    fireEvent.click(screen.getByText(en['compose.cancel']));
+    await waitFor(() => expect(screen.queryByLabelText(en['compose.subject'])).toBeNull());
+    expect(a.actions).toHaveBeenCalledWith([77], 'delete');
+    vi.unstubAllGlobals();
+  });
+
+  it('forwards the open message to nobody yet, under a subject of its own', async () => {
+    render(() => <App api={signedIn()} />);
+    fireEvent.click(await screen.findByText('Lunch'));
+    fireEvent.click(await screen.findByText(en['action.forward']));
+    expect(((await screen.findByLabelText(en['compose.to'])) as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText(en['compose.subject']) as HTMLInputElement).value).toBe('Fwd: Lunch');
+  });
+
   it('saves a draft, and sends from it with the draft named so that it is removed', async () => {
     const a = api({ me: vi.fn().mockResolvedValue({ address: 'alice@one.test', csrf: 'tok' }) });
     render(() => <App api={a} />);
@@ -316,6 +363,7 @@ describe('the webmail page', () => {
     fireEvent.click(screen.getByText(en['compose.save']));
     expect((await screen.findByText(en['compose.saved']))).toBeTruthy();
     expect(a.saveDraft).toHaveBeenCalledWith(expect.objectContaining({ to: ['bob@one.test'] }), undefined);
+    await waitFor(() => expect((screen.getByText(en['compose.send']) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByText(en['compose.send']));
     await waitFor(() => expect(a.send).toHaveBeenCalledWith(expect.objectContaining({ draft_id: 77 })));
   });
