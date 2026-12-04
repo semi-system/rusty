@@ -430,8 +430,17 @@ export interface ErrorLine {
   detail: string | null;
 }
 
+export interface SystemLine {
+  id: number;
+  domain: string | null;
+  at: number;
+  source: string;
+  detail: string;
+}
+
 export interface Errors {
   items: ErrorLine[];
+  system: SystemLine[];
   next: number | null;
 }
 

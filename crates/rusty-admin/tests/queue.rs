@@ -155,8 +155,18 @@ async fn the_errors_are_the_log_without_the_deliveries_filtered_and_kept_to_the_
     assert_eq!(names(c.get("/api/v1/errors?domain=one.test&q=LATE%40far").await.json()), ["late@far.example"]);
     assert_eq!(c.get("/api/v1/errors?event=delivered").await.status, 400);
     assert_eq!(c.get("/api/v1/errors?days=31").await.status, 400);
+    // What went wrong on the server's side is there too, once for the same thing, and by domain.
+    let queue = r.store.repos().queue.clone();
+    for _ in 0..2 {
+        queue.note_system_event(Some(two), "sent-copy", "x@two.test: storage: refused").await.unwrap();
+    }
+    queue.note_system_event(None, "storage-check", "denied").await.unwrap();
+    let got = c.get("/api/v1/errors").await.json();
+    assert_eq!(got["system"].as_array().unwrap().len(), 2, "{got}");
+    assert_eq!(c.get("/api/v1/errors?domain=one.test").await.json()["system"].as_array().unwrap().len(), 0);
     // A domain administrator sees its own domain only and cannot ask for another.
     let t = Client::sign_in(r.addr, "tenant@two.test").await;
     assert_eq!(names(t.get("/api/v1/errors").await.json()), ["other@far.example"]);
+    assert_eq!(t.get("/api/v1/errors").await.json()["system"].as_array().unwrap().len(), 1);
     assert_eq!(t.get("/api/v1/errors?domain=one.test").await.status, 404);
 }

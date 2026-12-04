@@ -61,7 +61,7 @@ pub use plans::{AccountUsage, PlanRepo, PlanRow};
 pub use routing::{ListInfo, MemberInfo, RoutingRepo};
 pub use rules::RulesRepo;
 pub use transfers::{Transfer, TransferRepo, MAX_TRANSFER_BYTES};
-pub use queue::{StatRow, InboundRow, LogRow, NewLogRow, QueueJob, QueueRepo, HELD_UNTIL};
+pub use queue::{SystemEvent, StatRow, InboundRow, LogRow, NewLogRow, QueueJob, QueueRepo, HELD_UNTIL};
 pub use audit::{AuditRepo, AuditRow, NewAuditRow};
 pub use imap_migrations::{Migration, MigrationRepo, NewMigration, Progress, SECRET_OWNER as MIGRATION_SECRET_OWNER, SECRET_PURPOSE as MIGRATION_SECRET_PURPOSE};
 pub use searches::{results_json, Found, Search, SearchCriteria, SearchRepo, MAX_FOUND};

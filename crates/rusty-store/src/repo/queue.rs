@@ -49,6 +49,18 @@ pub struct InboundRow {
     pub detail: Option<String>,
 }
 
+/// Something that went wrong on the server's side (`system_events`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SystemEvent {
+    pub id: i64,
+    pub at: i64,
+    /// The name of the domain it concerns; `None`: the platform's own.
+    pub domain: Option<String>,
+    /// `sent-copy`, `storage-check` or `relay-check`.
+    pub source: String,
+    pub detail: String,
+}
+
 /// A row the worker writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewLogRow {
@@ -100,6 +112,10 @@ pub trait QueueRepo: Send + Sync {
     /// What went wrong: the lines of the log that are not a delivery, newest first from just below `before`, each with the name of its domain. `domain` `None`: every domain (the platform's view);
     /// `event` one of `deferred`, `bounced`, `expired`; `since` the oldest time; `needle` (lower case) in the sender or the recipient.
     async fn errors(&self, domain: Option<DomainId>, event: Option<&str>, since: i64, needle: Option<&str>, before: Option<i64>, limit: i64) -> Result<Vec<(String, LogRow)>>;
+    /// What went wrong on the server's side since `since`, newest first, at most `limit`; `domain` `None`: all of it (the platform's view).
+    async fn system_events(&self, domain: Option<DomainId>, since: i64, limit: i64) -> Result<Vec<SystemEvent>>;
+    /// Note such a thing; the same one within ten minutes is not written again.
+    async fn note_system_event(&self, domain: Option<DomainId>, source: &'static str, detail: &str) -> Result<()>;
     /// Write rows of the log (the worker's; a failure of the log never fails a delivery, so the caller only logs it).
     async fn log(&self, rows: &[NewLogRow]) -> Result<()>;
     /// Write the lines about incoming mail (best effort, like [`log`](Self::log)).
@@ -127,6 +143,11 @@ pub(crate) mod sql {
         WHERE l.event <> 'delivered' AND (CAST($1 AS BIGINT) IS NULL OR l.domain_id = $1) AND (CAST($2 AS TEXT) IS NULL OR l.event = CAST($2 AS TEXT)) AND l.at >= $3 \
         AND (CAST($4 AS TEXT) IS NULL OR strpos(lower(l.recipient), CAST($4 AS TEXT)) > 0 OR strpos(lower(l.sender), CAST($4 AS TEXT)) > 0) \
         AND l.id < COALESCE($5, CAST(9223372036854775807 AS BIGINT)) ORDER BY l.id DESC LIMIT $6";
+    pub const SYSTEM_EVENTS: &str = "SELECT e.id, e.at, d.name, e.source, e.detail FROM system_events e LEFT JOIN domains d ON d.id = e.domain_id \
+        WHERE (CAST($1 AS BIGINT) IS NULL OR e.domain_id = $1) AND e.at >= $2 ORDER BY e.id DESC LIMIT $3";
+    pub const NOTE_SYSTEM_EVENT: &str = "INSERT INTO system_events (at, domain_id, source, detail) SELECT rs_now(), CAST($1 AS BIGINT), $2, left($3, 512) \
+        WHERE NOT EXISTS (SELECT 1 FROM system_events WHERE at > rs_now() - 600 AND domain_id IS NOT DISTINCT FROM CAST($1 AS BIGINT) AND source = $2 AND detail = left($3, 512))";
+    pub const PURGE_SYSTEM_EVENTS: &str = "DELETE FROM system_events WHERE id IN (SELECT id FROM system_events WHERE at < $1 ORDER BY id LIMIT $2)";
     pub const LOG: &str = "INSERT INTO mail_log (at, domain_id, job_id, sender, recipient, event, remote, status, detail) \
         SELECT rs_now(), x.d, x.j, x.s, x.r, x.e, x.m, x.t, x.n FROM unnest($1::bigint[], $2::bigint[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[]) AS x(d, j, s, r, e, m, t, n)";
     pub const LOG_INBOUND: &str = "INSERT INTO mail_log (at, domain_id, direction, sender, recipient, event, remote, status, detail) \
