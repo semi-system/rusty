@@ -12,6 +12,9 @@ use crate::request::{Method, Request};
 use crate::response::Response;
 use crate::router::{Handler, Router, Routed};
 
+/// What a request that is not refused goes to: the handler, its path parameters, and the bounds of a route that takes a large body.
+pub(crate) type Target = (Arc<dyn Handler>, crate::request::Params, Option<Arc<crate::router::Upload>>);
+
 pub(crate) struct Core {
     router: Router,
     pub(crate) limits: Limits,
@@ -28,9 +31,9 @@ impl Core {
     }
 
     /// The error response for what the router refused, or the handler to run.
-    pub(crate) fn refusal(&self, routed: Routed) -> Result<(Arc<dyn Handler>, crate::request::Params), Response> {
+    pub(crate) fn refusal(&self, routed: Routed) -> Result<Target, Response> {
         match routed {
-            Routed::Found { handler, params } => Ok((handler, params)),
+            Routed::Found { handler, params, upload } => Ok((handler, params, upload)),
             Routed::BadPath => Err(self.error(400, "invalid")),
             Routed::NotFound => Err(self.error(404, "not_found")),
             Routed::MethodNotAllowed { allow } => {

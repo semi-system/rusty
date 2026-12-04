@@ -46,11 +46,18 @@ struct Route {
     method: Method,
     segs: Vec<Seg>,
     handler: Arc<dyn Handler>,
+    upload: Option<Arc<Upload>>,
+}
+
+/// The bounds of a route that takes a large body.
+pub(crate) struct Upload {
+    pub(crate) max_bytes: usize,
+    pub(crate) permits: Arc<tokio::sync::Semaphore>,
 }
 
 /// What the router decided about one request.
 pub(crate) enum Routed {
-    Found { handler: Arc<dyn Handler>, params: Params },
+    Found { handler: Arc<dyn Handler>, params: Params, upload: Option<Arc<Upload>> },
     NotFound,
     MethodNotAllowed { allow: Vec<Method> },
     /// The path is not acceptable at all (see [`check_path`]).
@@ -91,7 +98,17 @@ impl Router {
                 None => Seg::Lit(s.to_owned()),
             })
             .collect();
-        self.routes.push(Route { pattern: pattern.to_owned(), method, segs, handler });
+        self.routes.push(Route { pattern: pattern.to_owned(), method, segs, handler, upload: None });
+        self
+    }
+
+    /// A route that takes a body of up to `max_bytes` (the others keep the server's small limit). At most `concurrent` such bodies are read and handled at once, so the memory they take is bounded; one more is
+    /// refused with `503`.
+    pub fn route_upload(mut self, method: Method, pattern: &str, handler: Arc<dyn Handler>, max_bytes: usize, concurrent: usize) -> Router {
+        self = self.route(method, pattern, handler);
+        if let Some(r) = self.routes.last_mut() {
+            r.upload = Some(Arc::new(Upload { max_bytes, permits: Arc::new(tokio::sync::Semaphore::new(concurrent)) }));
+        }
         self
     }
 
@@ -129,7 +146,7 @@ impl Router {
                 continue;
             }
             if r.method == lookup {
-                return Routed::Found { handler: r.handler.clone(), params: Params(params) };
+                return Routed::Found { handler: r.handler.clone(), params: Params(params), upload: r.upload.clone() };
             }
             if !allow.contains(&r.method) {
                 allow.push(r.method);
@@ -137,7 +154,7 @@ impl Router {
         }
         if allow.is_empty() {
             return match (&self.fallback, lookup) {
-                (Some(h), Method::Get) => Routed::Found { handler: h.clone(), params: Params::default() },
+                (Some(h), Method::Get) => Routed::Found { handler: h.clone(), params: Params::default(), upload: None },
                 _ => Routed::NotFound,
             };
         }
