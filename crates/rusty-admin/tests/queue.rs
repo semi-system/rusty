@@ -156,7 +156,8 @@ async fn the_errors_are_the_log_without_the_deliveries_filtered_and_kept_to_the_
     assert_eq!(c.get("/api/v1/errors?event=delivered").await.status, 400);
     assert_eq!(c.get("/api/v1/errors?days=31").await.status, 400);
     // What went wrong on the server's side is there too, once for the same thing, and by domain.
-    let queue = r.store.repos().queue.clone();
+    // The services write them; the admin web only reads.
+    let queue = r.outbound.repos().queue.clone();
     for _ in 0..2 {
         queue.note_system_event(Some(two), "sent-copy", "x@two.test: storage: refused").await.unwrap();
     }
