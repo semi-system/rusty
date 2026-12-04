@@ -29,6 +29,8 @@ pub struct Headers {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attachment {
     pub name: Option<String>,
+    /// The `Content-ID` without its brackets: how the HTML of the message names it.
+    pub content_id: Option<String>,
     pub content_type: String,
     /// The size of the content once decoded (an estimate for base64).
     pub size: usize,
@@ -336,7 +338,8 @@ fn walk(entity: &[u8], depth: usize, w: &mut Walk) {
         w.picked = Some(decode_body(body, cte));
     }
     let size = if cte.trim().eq_ignore_ascii_case("base64") { body.iter().filter(|b| b.is_ascii_alphanumeric() || **b == b'+' || **b == b'/').count() / 4 * 3 } else { body.len() };
-    w.attachments.push(Attachment { name, content_type: kind, size });
+    let content_id = header(&h, "content-id").map(|v| v.trim().trim_start_matches('<').trim_end_matches('>').to_owned()).filter(|v| !v.is_empty() && v.len() <= 255);
+    w.attachments.push(Attachment { name, content_id, content_type: kind, size });
 }
 
 /// The reader's view of a message.
@@ -378,7 +381,7 @@ mod tests {
         let raw = b"Subject: s\r\nContent-Type: multipart/mixed; boundary=\"B1\"\r\n\r\npreamble\r\n--B1\r\nContent-Type: multipart/alternative; boundary=B2\r\n\r\n--B2\r\nContent-Type: text/plain; charset=iso-8859-1\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nCaf=E9 =\r\nopen\r\n--B2\r\nContent-Type: text/html\r\n\r\n<b>x</b>\r\n--B2--\r\n--B1\r\nContent-Type: application/pdf; name=\"a.pdf\"\r\nContent-Disposition: attachment; filename=\"=?utf-8?Q?b=C3=A9.pdf?=\"\r\nContent-Transfer-Encoding: base64\r\n\r\nSGVsbG8gd29ybGQh\r\n--B1--\r\nepilogue\r\n";
         let v = view(raw);
         assert_eq!(v.text, "Café open");
-        assert_eq!(v.attachments, vec![Attachment { name: Some("bé.pdf".into()), content_type: "application/pdf".into(), size: 12 }]);
+        assert_eq!(v.attachments, vec![Attachment { name: Some("bé.pdf".into()), content_id: None, content_type: "application/pdf".into(), size: 12 }]);
         assert!(!v.html_only);
     }
 

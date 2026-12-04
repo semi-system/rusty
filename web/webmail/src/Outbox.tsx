@@ -24,6 +24,11 @@ export const Outbox: Component<{ api: Api }> = (props) => {
                     <strong>{i.subject === '' ? t('list.nosubject') : i.subject}</strong>
                     <span class="when">{when(i.created)}</span>
                   </div>
+                  <Show when={i.state === 'queued' && (i.send_at ?? 0) * 1000 > Date.now()}>
+                    <div class="note">{t('outbox.scheduled', { time: new Date((i.send_at ?? 0) * 1000).toLocaleString() })}</div>
+                  </Show>
+                  <div class="line">
+                  </div>
                   <div class="to">{i.recipients.join(', ')}</div>
                   <div class="line">
                     <span class="badge">{tFor('outbox.state.', i.state, 'error.unknown')}</span>

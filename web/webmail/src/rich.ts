@@ -8,6 +8,8 @@ export interface Run {
   i?: boolean;
   u?: boolean;
   href?: string;
+  /** A picture: the key of its file in the composer (the server is told the place of the file). */
+  img?: number;
 }
 export interface Block {
   t: 'p' | 'quote' | 'ul' | 'ol';
@@ -59,6 +61,12 @@ function linesOf(node: Node, style: Style = {}): Run[][] {
     if (!(n instanceof Element)) return;
     const tag = n.tagName.toLowerCase();
     if (SKIPPED.has(tag)) return;
+    if (tag === 'img') {
+      // Only a picture the composer put there (it knows its file); any other is left out.
+      const key = n.getAttribute('data-key');
+      if (key !== null) line().push({ s: '', img: Number(key) });
+      return;
+    }
     if (tag === 'br') {
       line();
       open = false;
@@ -125,7 +133,14 @@ export function fromText(text: string): Block[] {
   return text === '' ? [] : [{ t: 'p', lines: text.split('\n').map((s) => (s === '' ? [] : [{ s }])) }];
 }
 
-function runNode(r: Run): Node {
+function runNode(r: Run, src: (key: number) => string | undefined): Node {
+  if (r.img !== undefined) {
+    const img = document.createElement('img');
+    img.setAttribute('data-key', String(r.img));
+    img.setAttribute('src', src(r.img) ?? '');
+    img.setAttribute('alt', '');
+    return img;
+  }
   let node: Node = document.createTextNode(r.s);
   const wrap = (tag: string): HTMLElement => {
     const el = document.createElement(tag);
@@ -140,17 +155,50 @@ function runNode(r: Run): Node {
   return node;
 }
 
-export function fill(editor: Element, blocks: Block[]): void {
+export function fill(editor: Element, blocks: Block[], src: (key: number) => string | undefined = () => undefined): void {
   editor.replaceChildren();
   for (const b of blocks) {
     const list = b.t === 'ul' || b.t === 'ol' ? document.createElement(b.t) : null;
     const quote = b.t === 'quote' ? document.createElement('blockquote') : null;
     for (const runs of b.lines) {
       const line = document.createElement(list ? 'li' : 'div');
-      line.append(...(runs.length > 0 ? runs.map(runNode) : [document.createElement('br')]));
+      line.append(...(runs.length > 0 ? runs.map((r) => runNode(r, src)) : [document.createElement('br')]));
       (list ?? quote ?? editor).appendChild(line);
     }
     if (list) editor.appendChild(list);
     if (quote) editor.appendChild(quote);
   }
+}
+
+/** `blocks` as one quotation: what was a list keeps its marks as text, and the pictures stay behind. */
+export function quoted(blocks: Block[]): Block {
+  return {
+    t: 'quote',
+    lines: blocks.flatMap((b) =>
+      b.lines.map((runs, n) => {
+        const mark = b.t === 'ul' ? '• ' : b.t === 'ol' ? `${n + 1}. ` : '';
+        const kept = runs.filter((r) => r.img === undefined);
+        return mark === '' ? kept : [{ s: mark }, ...kept];
+      }),
+    ),
+  };
+}
+
+/** The keys of the pictures `blocks` show. */
+export function pictures(blocks: Block[]): Set<number> {
+  return new Set(blocks.flatMap((b) => b.lines.flatMap((runs) => runs.flatMap((r) => (r.img === undefined ? [] : [r.img])))));
+}
+
+/** `blocks` as the server takes them: a picture names the place of its file in the list sent (one whose file is not there is left out). */
+export function placed(blocks: Block[], place: Map<number, number>): Block[] {
+  return blocks.map((b) => ({
+    ...b,
+    lines: b.lines.map((runs) =>
+      runs.flatMap((r) => {
+        if (r.img === undefined) return [r];
+        const part = place.get(r.img);
+        return part === undefined ? [] : [{ s: '', img: part }];
+      }),
+    ),
+  }));
 }

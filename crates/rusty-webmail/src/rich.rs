@@ -26,6 +26,8 @@ pub struct Run {
     #[serde(default)]
     pub u: bool,
     pub href: Option<String>,
+    /// A picture in the line: the place of its file among the files of the message.
+    pub img: Option<usize>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -33,6 +35,11 @@ pub struct Run {
 pub struct Block {
     pub t: Kind,
     pub lines: Vec<Vec<Run>>,
+}
+
+/// The `Content-ID` of the file at place `n`, as the HTML names it.
+pub fn content_id(n: usize) -> String {
+    format!("part{n}@inline")
 }
 
 fn escape(out: &mut String, s: &str) {
@@ -56,6 +63,10 @@ fn link(href: &str) -> bool {
 
 fn line(out: &mut String, runs: &[Run]) {
     for r in runs {
+        if let Some(n) = r.img {
+            out.push_str(&format!("<img src=\"cid:{}\" alt=\"\" style=\"max-width:100%\">", content_id(n)));
+            continue;
+        }
         let href = r.href.as_deref().filter(|h| link(h));
         if let Some(h) = href {
             out.push_str("<a href=\"");
@@ -128,6 +139,7 @@ mod tests {
 
     #[test]
     fn what_is_typed_is_text_and_only_web_and_mail_links_are_links() {
+        assert_eq!(html(&[Block { t: Kind::P, lines: vec![vec![Run { img: Some(2), ..Run::default() }]] }]).unwrap(), "<div><img src=\"cid:part2@inline\" alt=\"\" style=\"max-width:100%\"></div>\r\n");
         let hostile = Run { b: true, href: Some("javascript:alert(1)".into()), ..run("<script>x</script> & \"q\"") };
         let good = Run { href: Some("https://one.test/?a=1&b=\"2".into()), ..run("site") };
         let h = html(&[Block { t: Kind::P, lines: vec![vec![hostile, good]] }]).unwrap();

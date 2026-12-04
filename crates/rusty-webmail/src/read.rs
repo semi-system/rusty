@@ -4,6 +4,8 @@
 //! Every route opens **the mailbox of the account behind the session** (the hub opens it by account id) and asks it for the message: an id is the id inside that mailbox, so a message of another account is
 //! not reachable by any spelling of an id. Paging is by cursor, never by page number, and every list has a limit.
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use std::sync::Arc;
 
 use rusty_core::{Error, FolderId, MessageId};
@@ -270,7 +272,9 @@ async fn html(app: &WebmailApp, req: Request) -> Response {
         Ok(r) => r,
         Err(e) => return fail(&e),
     };
-    let Some(body) = mail::view(&raw).html else { return error(404, "not_found") };
+    let view = mail::view(&raw);
+    let Some(body) = view.html else { return error(404, "not_found") };
+    let body = with_pictures(&raw, body, &view.attachments);
     let page = format!("<!doctype html><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><base target=\"_blank\">{body}");
     Response::new(200)
         .with_header("content-type", "text/html; charset=utf-8")
@@ -334,4 +338,41 @@ pub fn routes(app: Arc<WebmailApp>, router: Router) -> Router {
     let router = route!(router, "/api/v1/messages/{m}/raw", raw);
     let router = route!(router, "/api/v1/messages/{m}/html", html);
     route!(router, "/api/v1/messages/{m}/attachments/{n}", attachment)
+}
+
+/// The most bytes of pictures put into the HTML of one message.
+const MAX_INLINE_BYTES: usize = 5 * 1024 * 1024;
+
+/// The HTML with the pictures of the message itself in it (`cid:` made `data:`, which the frame's policy allows), each marked with its place among the attachments. Only the usual picture types; nothing
+/// is ever fetched.
+fn with_pictures(raw: &[u8], mut html: String, attachments: &[mail::Attachment]) -> String {
+    let mut left = MAX_INLINE_BYTES;
+    for (n, a) in attachments.iter().enumerate() {
+        let Some(id) = a.content_id.as_deref() else { continue };
+        let named = format!("src=\"cid:{id}\"");
+        if !matches!(a.content_type.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp") || !html.contains(&named) {
+            continue;
+        }
+        let Some((_, bytes)) = mail::attachment(raw, n) else { continue };
+        if bytes.len() > left {
+            continue;
+        }
+        left -= bytes.len();
+        html = html.replace(&named, &format!("data-part=\"{n}\" src=\"data:{};base64,{}\"", a.content_type, STANDARD.encode(bytes)));
+    }
+    html
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_picture_of_the_message_named_by_its_html_is_put_in() {
+        let raw = b"Content-Type: multipart/related; boundary=b\r\n\r\n--b\r\nContent-Type: text/html\r\n\r\n<img src=\"cid:x\"><img src=\"cid:y\">\r\n--b\r\nContent-Type: image/png\r\nContent-ID: <x>\r\nContent-Transfer-Encoding: base64\r\n\r\nQUJD\r\n--b\r\nContent-Type: image/svg+xml\r\nContent-ID: <y>\r\n\r\n<svg/>\r\n--b--\r\n";
+        let v = mail::view(raw);
+        let out = with_pictures(raw, v.html.clone().unwrap(), &v.attachments);
+        assert!(out.contains("data-part=\"0\" src=\"data:image/png;base64,QUJD\""), "{out}");
+        assert!(out.contains("src=\"cid:y\""), "a drawing that can carry script stays out: {out}");
+    }
 }

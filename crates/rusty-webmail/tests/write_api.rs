@@ -804,3 +804,24 @@ async fn a_file_is_uploaded_once_then_named_by_the_draft_that_has_it_and_never_b
     assert_eq!(s.post(r.addr, "/api/v1/messages/actions", serde_json::json!({ "ids": [1], "action": "x".repeat(80_000) })).await.status, 413);
     r.stop.cancel();
 }
+
+#[tokio::test]
+async fn a_scheduled_message_waits_in_the_outbox_until_its_time_and_can_be_withdrawn() {
+    let r = rig().await;
+    let s = alice(&r).await;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    let send = |at: i64| serde_json::json!({ "to": ["bob@one.test"], "subject": "later", "text": "x", "send_at": at });
+    let later = s.post(r.addr, "/api/v1/send", send(now + 3600)).await;
+    assert_eq!(later.status, 202, "{}", later.text());
+    assert_eq!(s.get(r.addr, "/api/v1/outbox").await["items"][0]["send_at"], serde_json::json!(now + 3600));
+    let outbox = r.operator.repos().outbox.clone();
+    assert!(outbox.claim().await.unwrap().is_none(), "not before its time");
+    // A time just passed is now.
+    assert_eq!(s.post(r.addr, "/api/v1/send", send(now - 5)).await.status, 202);
+    let taken = outbox.claim().await.unwrap().expect("the message of now");
+    assert_eq!(taken.send_after, None);
+    assert!(outbox.claim().await.unwrap().is_none());
+    assert_eq!(s.delete(r.addr, &format!("/api/v1/outbox/{}", later.json()["id"])).await.status, 200);
+    assert_eq!(s.post(r.addr, "/api/v1/send", send(now + 400 * 24 * 3600)).await.status, 400, "more than a year away");
+    r.stop.cancel();
+}

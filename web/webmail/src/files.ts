@@ -11,6 +11,8 @@ export interface Draftfile {
   name: string;
   size: number;
   ref: FileRef;
+  /** A picture shown in the text: it goes along only while the text shows it. */
+  inline?: boolean;
 }
 
 let next = 0;

@@ -27,7 +27,7 @@ fn handler(ctx: &rusty_svc::Context, per_hour: u32) -> InboundHandler {
 async fn queue(b: &Backend, ctx: &rusty_svc::Context, account: AccountId, sender: &str, rcpts: &[&str], message: &str) -> i64 {
     let blob = ctx.blobs.put(Bytes::copy_from_slice(message.as_bytes())).await.unwrap();
     let rcpts: Vec<String> = rcpts.iter().map(|r| (*r).to_owned()).collect();
-    b.seed_store.repos().outbox.enqueue(account, sender, blob.as_str(), message.len() as i64, &rcpts, "hello").await.unwrap()
+    b.seed_store.repos().outbox.enqueue(account, sender, blob.as_str(), message.len() as i64, &rcpts, "hello", None).await.unwrap()
 }
 
 async fn state(b: &Backend, account: AccountId, id: i64) -> (String, Option<String>) {

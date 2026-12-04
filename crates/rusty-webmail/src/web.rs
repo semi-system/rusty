@@ -20,9 +20,16 @@ pub fn assets() -> Vec<Asset> {
     embedded::FILES.iter().filter_map(|(path, bytes)| Asset::new(path, bytes)).collect()
 }
 
+/// The page's policy: that of every response of the server, and pictures given as `data:` (a picture the person puts into a message is shown from its bytes before it is sent).
+pub const PAGE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
 /// The handler for `Router::fallback`: the static files and the single-page index; `None` when no front end is embedded.
 pub fn handler() -> Option<Arc<dyn Handler>> {
-    is_embedded().then(|| Assets::new(assets()).handler())
+    let files = is_embedded().then(|| Assets::new(assets()).handler())?;
+    Some(rusty_http::handler(move |r| {
+        let files = files.clone();
+        async move { files.call(r).await.with_header("content-security-policy", PAGE_CSP) }
+    }))
 }
 
 #[cfg(test)]

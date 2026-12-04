@@ -21,6 +21,8 @@ pub struct OutboxItem {
     pub error: Option<String>,
     pub created_at: i64,
     pub finished_at: Option<i64>,
+    /// Not to be sent before this time (unix seconds): a scheduled message.
+    pub send_after: Option<i64>,
 }
 
 /// How many messages of one account may wait in the outbox at once.
@@ -29,7 +31,8 @@ pub const MAX_QUEUED_PER_ACCOUNT: i64 = 50;
 #[async_trait]
 pub trait OutboxRepo: Send + Sync {
     /// Queue a message of `account`; refused (`Error::Quota`) when the account already has [`MAX_QUEUED_PER_ACCOUNT`] waiting. Returns the id.
-    async fn enqueue(&self, account: AccountId, sender: &str, blob_hash: &str, size: i64, recipients: &[String], subject: &str) -> Result<i64>;
+    #[allow(clippy::too_many_arguments)]
+    async fn enqueue(&self, account: AccountId, sender: &str, blob_hash: &str, size: i64, recipients: &[String], subject: &str, send_after: Option<i64>) -> Result<i64>;
     /// The newest messages of one account's outbox, at most `limit`.
     async fn list(&self, account: AccountId, limit: i64) -> Result<Vec<OutboxItem>>;
     /// Remove a message of this account that has not been taken yet (`queued`) or has failed; whether one was removed.
@@ -46,11 +49,11 @@ pub trait OutboxRepo: Send + Sync {
 
 pub(crate) mod sql {
     pub const COUNT_QUEUED: &str = "SELECT count(*) FROM webmail_outbox WHERE account_id = $1 AND state IN ('queued', 'sending')";
-    pub const ENQUEUE: &str = "INSERT INTO webmail_outbox (account_id, sender, blob_hash, size, recipients, subject, created_at) VALUES ($1, $2, $3, $4, $5, $6, rs_now()) RETURNING id";
-    pub const LIST: &str = "SELECT id, account_id, sender, blob_hash, size, recipients, subject, state, error, created_at, finished_at FROM webmail_outbox WHERE account_id = $1 ORDER BY id DESC LIMIT $2";
+    pub const ENQUEUE: &str = "INSERT INTO webmail_outbox (account_id, sender, blob_hash, size, recipients, subject, created_at, send_after) VALUES ($1, $2, $3, $4, $5, $6, rs_now(), $7) RETURNING id";
+    pub const LIST: &str = "SELECT id, account_id, sender, blob_hash, size, recipients, subject, state, error, created_at, finished_at, send_after FROM webmail_outbox WHERE account_id = $1 ORDER BY id DESC LIMIT $2";
     pub const DISCARD: &str = "DELETE FROM webmail_outbox WHERE account_id = $1 AND id = $2 AND state IN ('queued', 'failed')";
-    pub const CLAIM: &str = "UPDATE webmail_outbox SET state = 'sending', finished_at = NULL WHERE id = (SELECT id FROM webmail_outbox WHERE state = 'queued' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id, account_id, sender, blob_hash, size, recipients, subject, state, error, created_at, finished_at";
+    pub const CLAIM: &str = "UPDATE webmail_outbox SET state = 'sending', finished_at = NULL WHERE id = (SELECT id FROM webmail_outbox WHERE state = 'queued' AND (send_after IS NULL OR send_after <= rs_now()) ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id, account_id, sender, blob_hash, size, recipients, subject, state, error, created_at, finished_at, send_after";
     pub const FINISH: &str = "UPDATE webmail_outbox SET state = $2, error = $3, finished_at = rs_now() WHERE id = $1 AND state = 'sending'";
-    pub const FAIL_STUCK: &str = "UPDATE webmail_outbox SET state = 'failed', error = 'failed', finished_at = rs_now() WHERE state = 'sending' AND created_at < rs_now() - $1";
+    pub const FAIL_STUCK: &str = "UPDATE webmail_outbox SET state = 'failed', error = 'failed', finished_at = rs_now() WHERE state = 'sending' AND COALESCE(send_after, created_at) < rs_now() - $1";
     pub const PURGE: &str = "DELETE FROM webmail_outbox WHERE id IN (SELECT id FROM webmail_outbox WHERE state IN ('sent', 'failed') AND finished_at < rs_now() - $1 ORDER BY id LIMIT $2)";
 }
