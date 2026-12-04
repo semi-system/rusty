@@ -58,6 +58,14 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
     const s = signature() ?? '';
     return s === '' ? '' : `-- \n${s}\n`;
   };
+  // What was written here and has not gone: waiting, scheduled or failed. Only then is there an entry for it.
+  const [waiting, { refetch: refetchWaiting }] = createResource(async () => {
+    try {
+      return (await props.api.outbox()).filter((i) => i.state !== 'sent').length;
+    } catch {
+      return 0;
+    }
+  });
   const [current, setCurrent] = createSignal<number | null>(null);
   const [items, setItems] = createSignal<Item[]>([]);
   const [next, setNext] = createSignal<number | null>(null);
@@ -111,6 +119,7 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
     if (document.hidden) return;
     try {
       await refetchFolders();
+      await refetchWaiting();
       const f = current();
       if (f === null || f === OUTBOX || f === SETTINGS || f === AGENDA || search() !== '') return;
       const page = await props.api.messages(f);
@@ -124,6 +133,14 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
   };
   const timer = setInterval(() => void check(), CHECK_MS);
   onCleanup(() => clearInterval(timer));
+  /** The button for it: the folders and the open folder are read again, without loading the page again. */
+  const refresh = () =>
+    guard(async () => {
+      await refetchFolders();
+      await refetchWaiting();
+      const f = current();
+      if (f !== null) await open(f);
+    });
   const read = (id: number) =>
     guard(async () => {
       const m = await props.api.message(id);
@@ -320,6 +337,10 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
           {t('compose.new')}
         </button>
         <Show when={isMail()}>
+          <button type="button" onClick={() => void refresh()}>
+            <Icon name="refresh" />
+            {t('action.refresh')}
+          </button>
           <Show when={opened() !== null && picked().size === 0}>
             <div class="group">
               <Show when={inDrafts()}>
@@ -431,7 +452,7 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
             </button>
           )}
         </For>
-        {page(OUTBOX, 'outbox', 'folder.outbox')}
+        <Show when={(waiting() ?? 0) > 0 || current() === OUTBOX}>{page(OUTBOX, 'outbox', 'folder.outbox')}</Show>
         <button type="button" class="quiet" onClick={newFolder}>
           <Icon name="plus" />
           {t('folder.new')}
@@ -449,7 +470,7 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
           {page(SETTINGS, 'settings', 'folder.settings')}
         </div>
       </nav>
-      <Show when={isMail()} fallback={current() === SETTINGS ? <Settings api={props.api} onSignature={() => void refetchSignature()} /> : current() === AGENDA ? <Agenda api={props.api} /> : <Outbox api={props.api} />}>
+      <Show when={isMail()} fallback={current() === SETTINGS ? <Settings api={props.api} onSignature={() => void refetchSignature()} /> : current() === AGENDA ? <Agenda api={props.api} /> : <Outbox api={props.api} onChange={() => void refetchWaiting()} />}>
         <section class="list" aria-label={t('folders')}>
           <Show when={items().length > 0} fallback={<p class="empty">{t(search() === '' ? 'list.empty' : 'search.none')}</p>}>
             <ul>
@@ -569,6 +590,9 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
               onClose={() => void composed()}
               onSent={(scheduled) => {
                 setComposing(null);
+                // Seen again once the sender has had time to take it: it is listed only if it has not gone.
+                void refetchWaiting();
+                setTimeout(() => void check(), 6000);
                 setNotice(t(scheduled ? 'compose.scheduled' : 'compose.queued'));
                 setTimeout(() => setNotice(''), 6000);
               }}

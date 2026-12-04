@@ -168,6 +168,19 @@ describe('the webmail page', () => {
     await waitFor(() => expect(a.send).toHaveBeenCalledWith(expect.objectContaining({ to: ['bob@one.test', 'jane@one.test', 'carol@one.test'] })));
   });
 
+  it('has no entry for what was sent: only for what has not gone; Refresh reads the folder again', async () => {
+    const outbox = vi.fn().mockResolvedValue([{ id: 1, subject: 'Gone', recipients: ['bob@one.test'], state: 'sent', error: null, created: 1, finished: 2 }]);
+    const a = api({ me: vi.fn().mockResolvedValue({ address: 'alice@one.test', csrf: 'tok' }), outbox });
+    render(() => <App api={a} />);
+    await screen.findByText('Lunch');
+    expect(screen.queryByText(en['folder.outbox'])).toBeNull();
+    outbox.mockResolvedValue([{ id: 2, subject: 'Stuck', recipients: ['bob@one.test'], state: 'failed', error: 'refused', created: 1, finished: 2 }]);
+    const before = vi.mocked(a.messages).mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: en['action.refresh'] }));
+    await waitFor(() => expect(vi.mocked(a.messages).mock.calls.length).toBeGreaterThan(before));
+    expect(await screen.findByText(en['folder.outbox'])).toBeTruthy();
+  });
+
   it('a failing contact search is no error of the form: the field just offers nothing', async () => {
     const contacts = vi.fn().mockRejectedValue(new ApiError(503, 'busy'));
     const a = api({ me: vi.fn().mockResolvedValue({ address: 'alice@one.test', csrf: 'tok' }), contacts });

@@ -18,6 +18,7 @@ const PATHS = {
   replyAll: 'M8 7l-6 5 6 5M13 7l-6 5 6 5v-3c4 0 7 1 9 5 0-6-3-9-9-9z',
   forward: 'M14 7l6 5-6 5v-3c-5 0-8 1-10 5 0-6 3-9 10-9z',
   moon: 'M20 14A8 8 0 1110 4a6.5 6.5 0 0010 10z',
+  refresh: 'M20 12a8 8 0 11-3-6.200M20 4v5h-5',
   mail: 'M3 6h18v12H3zM3 7l9 7 9-7',
   flag: 'M5 21V4h12l-2 4 2 4H5',
   print: 'M7 8V3h10v5M7 17H4V8h16v9h-3M7 14h10v7H7z',
