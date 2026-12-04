@@ -133,3 +133,30 @@ async fn the_days_of_the_log_are_rolled_up_and_the_statistics_read_older_days_fr
     assert_eq!(c.get("/api/v1/domains/one.test/stats?days=366").await.status, 400);
     assert!(queue.purge_stats(now.div_euclid(86_400) + 100, 100).await.unwrap() >= 2, "rows past their retention are removed");
 }
+
+#[tokio::test]
+async fn the_errors_are_the_log_without_the_deliveries_filtered_and_kept_to_the_scope() {
+    let r = rig().await;
+    make_admin(&r, "root@home.test", false).await;
+    make_admin(&r, "tenant@two.test", true).await;
+    let c = Client::sign_in(r.addr, "root@home.test").await;
+    assert_eq!(c.post("/api/v1/domains", json!({ "name": "one.test" })).await.status, 201);
+    let one = r.dir.find_domain("one.test").await.unwrap().unwrap().id;
+    let two = r.dir.find_domain("two.test").await.unwrap().unwrap().id;
+    let row = |domain, to: &str, event: &'static str| NewLogRow { domain, job_id: None, sender: "a@one.test".into(), recipient: to.into(), event, remote: None, status: None, detail: None };
+    r.outbound.repos().queue.log(&[row(one, "ok@far.example", "delivered"), row(one, "late@far.example", "deferred"), row(one, "no@far.example", "bounced"), row(two, "other@far.example", "expired")]).await.unwrap();
+    let all = c.get("/api/v1/errors").await;
+    assert_eq!(all.status, 200, "{}", all.body);
+    conforms(&all.json(), "Errors");
+    let names = |v: serde_json::Value| v["items"].as_array().unwrap().iter().map(|i| i["recipient"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!(names(all.json()), ["other@far.example", "no@far.example", "late@far.example"]);
+    assert_eq!(all.json()["items"][0]["domain"], "two.test");
+    assert_eq!(names(c.get("/api/v1/errors?event=bounced").await.json()), ["no@far.example"]);
+    assert_eq!(names(c.get("/api/v1/errors?domain=one.test&q=LATE%40far").await.json()), ["late@far.example"]);
+    assert_eq!(c.get("/api/v1/errors?event=delivered").await.status, 400);
+    assert_eq!(c.get("/api/v1/errors?days=31").await.status, 400);
+    // A domain administrator sees its own domain only and cannot ask for another.
+    let t = Client::sign_in(r.addr, "tenant@two.test").await;
+    assert_eq!(names(t.get("/api/v1/errors").await.json()), ["other@far.example"]);
+    assert_eq!(t.get("/api/v1/errors?domain=one.test").await.status, 404);
+}

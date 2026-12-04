@@ -177,6 +177,7 @@ pub async fn start(cfg: &StartupConfig, store: &Store, shutdown: CancellationTok
     let router = crate::autodiscover::routes(app.clone(), router);
     let router = crate::monitor::routes(app.clone(), router);
     let router = crate::audit::routes(app.clone(), router);
+    let router = crate::errors::routes(app.clone(), router);
     let router = crate::imap_migration::routes(app.clone(), router);
     let router = crate::search::routes(app.clone(), router);
     let router = crate::backups::routes(app.clone(), router);

@@ -71,6 +71,28 @@ impl QueueRepo for PgRepo {
             .map_err(map_db_error)
     }
 
+    async fn errors(&self, domain: Option<DomainId>, event: Option<&str>, since: i64, needle: Option<&str>, before: Option<i64>, limit: i64) -> Result<Vec<(String, LogRow)>> {
+        let rows = sqlx::query(r(sql::ERRORS)).bind(domain.map(|d| d.0)).bind(event).bind(since).bind(needle).bind(before).bind(limit).fetch_all(self.store.pool()).await.map_err(map_db_error)?;
+        rows.iter()
+            .map(|x| {
+                let row = LogRow {
+                    id: x.try_get(0)?,
+                    direction: x.try_get(1)?,
+                    at: x.try_get(2)?,
+                    job_id: x.try_get(3)?,
+                    sender: x.try_get(4)?,
+                    recipient: x.try_get(5)?,
+                    event: x.try_get(6)?,
+                    remote: x.try_get(7)?,
+                    status: x.try_get(8)?,
+                    detail: x.try_get(9)?,
+                };
+                Ok((x.try_get(10)?, row))
+            })
+            .collect::<std::result::Result<Vec<_>, sqlx::Error>>()
+            .map_err(map_db_error)
+    }
+
     async fn log(&self, rows: &[NewLogRow]) -> Result<()> {
         if rows.is_empty() {
             return Ok(());
