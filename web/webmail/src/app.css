@@ -635,3 +635,11 @@ dd {
     display: block;
   }
 }
+/* A tick box and a file button keep their own size (text fields take the whole width). */
+input[type='checkbox'],
+input[type='radio'] {
+  width: auto;
+}
+.list .pick {
+  flex: none;
+}
