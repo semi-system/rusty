@@ -21,7 +21,7 @@ A person writes rules for their incoming mail in Sieve (RFC 5228): file the list
 
 1. **Storage**: a table `sieve_scripts (account_id, name, body, active)`, at most 10 scripts of 64 KiB per account, one active (a partial unique index); a repository and the grants (the webmail and the ManageSieve service write, the delivering services read).
 2. **Delivery**: in the inbound service next to `apply_rules`, run the active script on the message after it was stored for the account; `fileinto` finds the folder by name (made if missing, never a system folder by a path that escapes it), `redirect` is an outbound
-   job like the forward of the mail rules (loop guard `X-Rusty-Forwarded`), `vacation` goes through `vacation_replies` (one reply per sender and the number of days), `reject` becomes a bounce to the envelope sender (never to a null sender), `discard`
+   job like the forward of the mail rules (loop guard `X-Rusty-Forwarded`), `vacation` goes through `vacation_replies` (one reply per sender and the number of days), `reject` refuses the message at the door when it has one recipient (else it is kept: no bounce is sent), a `redirect` that cannot happen keeps the message, spam and virus copies are not passed on, `discard`
    drops the copy. A script that cannot run is logged and the message is kept: a filter never loses mail.
 3. **ManageSieve** (RFC 5804) on port 4190: `AUTHENTICATE PLAIN` (account or app password, over TLS), `PUTSCRIPT`/`CHECKSCRIPT` (the parser is the checker), `LISTSCRIPTS`, `GETSCRIPT`, `SETACTIVE`, `DELETESCRIPT`, `HAVESPACE`; a service of its own like the
    others, or a listener of the IMAP service (decided with the owner: one binary fewer).

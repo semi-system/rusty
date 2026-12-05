@@ -109,3 +109,18 @@ async fn a_message_of_an_account_closed_meanwhile_is_not_sent() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_message_that_will_not_be_sent_comes_back_to_drafts_with_a_notice() {
+    for_each_backend(|b| async move {
+        let (alice, _) = b.seed().await;
+        let (ctx, blobs) = make_context(&b).await;
+        let h = handler(&ctx, 100);
+        queue(&b, &ctx, alice, "alice@example.net", &["bob@example.net"], &GOOD.replace("From: alice@", "From: bob@")).await;
+        while WebmailSendService::run_once(&h, &ctx).await.unwrap() {}
+        assert_eq!(b.folder(alice, rusty_core::FolderId(3), &blobs).await.len(), 1, "back in Drafts");
+        let inbox = b.inbox(alice, &blobs).await;
+        assert!(inbox.len() == 1 && String::from_utf8_lossy(&inbox[0]).contains("Your message was not sent"));
+    })
+    .await;
+}

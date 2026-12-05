@@ -1315,3 +1315,24 @@ async fn the_footer_of_the_sending_domain_is_added_to_a_plain_text_message_befor
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_full_mailbox_still_gets_the_bounce_and_the_message_is_not_sent_again() {
+    for_each_backend(|b| async move {
+        let mta = FakeMta::start(|_| {
+            let mut s = Script::default();
+            s.rcpt = Box::new(|a| if a.starts_with("nobody@") { "550 5.1.1 no such user".into() } else { "250 2.1.5 ok".into() });
+            s
+        })
+        .await;
+        let dialer = MapDialer::new(&[("192.0.2.10", mta.addr)]);
+        let mut r = rig(b, dialer, dns_one("mx.fake.test", "192.0.2.10"), fast_cfg()).await;
+        r.ctx.directory.set_account_config(r.alice, serde_json::json!({ "quota_bytes": 1 })).await.unwrap();
+        r.start();
+        r.submit("alice@example.net", &["bob@remote.test", "nobody@remote.test"], MSG).await;
+        r.wait_done(1).await;
+        assert_eq!((mta.messages().len(), r.inbox().await.len()), (1, 1));
+        r.stop().await;
+    })
+    .await;
+}

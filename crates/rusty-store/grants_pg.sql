@@ -104,6 +104,8 @@ BEGIN
     GRANT SELECT ON domains, aliases, domain_aliases, lists, list_members, plans, address_owners, mailboxes, folders, deliveries, blob_stores, blob_backends, sealed_secrets TO rusty_smtp_in;
     GRANT SELECT, INSERT, UPDATE ON messages, blobs, blob_locations TO rusty_smtp_in;
     GRANT INSERT ON keywords, change_log, deliveries, jobs TO rusty_smtp_in;
+    GRANT SELECT ON jobs TO rusty_smtp_in;   -- forwards, redirects, automatic replies and outside list members are queued from here (the key of a job is looked up first)
+    GRANT UPDATE (created_at) ON domains TO rusty_smtp_in;   -- queueing locks the domain row
     GRANT SELECT, INSERT, UPDATE ON vacation_replies TO rusty_smtp_in;   -- one automatic reply per sender and week (docs/design-mail-rules.md)
     GRANT SELECT ON sieve_scripts TO rusty_smtp_in;   -- the active filter of the account runs on what is delivered (docs/design-sieve.md)
     GRANT INSERT ON mail_log TO rusty_smtp_in;   -- the trace of incoming mail (docs/design-queue.md)
