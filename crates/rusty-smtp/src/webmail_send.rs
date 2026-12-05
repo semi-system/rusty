@@ -101,7 +101,12 @@ impl WebmailSendService {
                     }
                 }
             }
-            Err(e) => tracing::warn!(error = %e, "the mailbox of a sent message could not be opened"),
+            Err(e) => {
+                tracing::warn!(error = %e, "the mailbox of a sent message could not be opened");
+                if let Err(e) = ctx.queue.note_system_event(None, "sent-copy", &format!("{}: {e}", item.sender)).await {
+                    tracing::warn!(error = %e, "the failure could not be noted");
+                }
+            }
         }
         Ok(())
     }

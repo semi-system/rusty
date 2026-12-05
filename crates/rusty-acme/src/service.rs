@@ -95,11 +95,14 @@ impl AcmeService<'_> {
                 pass.ordered += 1;
                 let dns_ok = apply(&entry.work, &Outcome::DnsHere, now);
                 match self.authority.order(&entry.work.host).await {
-                    Ok(issued) => {
-                        self.hosts.store(&entry.work.host, &issued).await?;
-                        pass.issued += 1;
-                        apply(&dns_ok, &Outcome::Issued { not_after: issued.not_after }, now)
-                    }
+                    // A certificate that cannot be kept waits like a failed order: ordered again every minute it would run into the authority's limits, and it would stop the hosts after it.
+                    Ok(issued) => match self.hosts.store(&entry.work.host, &issued).await {
+                        Ok(()) => {
+                            pass.issued += 1;
+                            apply(&dns_ok, &Outcome::Issued { not_after: issued.not_after }, now)
+                        }
+                        Err(_) => apply(&dns_ok, &Outcome::OrderFailed, now),
+                    },
                     Err(_) => apply(&dns_ok, &Outcome::OrderFailed, now),
                 }
             } else {

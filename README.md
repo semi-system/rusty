@@ -19,7 +19,9 @@ What runs today (single process, `rusty d`):
 - PostgreSQL as the only database (repository traits, a migrator role and a runtime role); message bodies in blob stores per tenant (S3-compatible, a plain directory, or a pool).
 - Spam and virus scanning (rspamd, ClamAV), an admin web, one image per service, a standalone Docker Compose stack with an HAProxy edge.
 
-Not done yet (see [docs/roadmap.md](docs/roadmap.md)): webmail and JMAP, search, calendar and contacts, folder sharing, an authoritative DNS server, the Zimbra import tool. Do not put real mail in a
+Also there: a webmail, CalDAV and CardDAV, POP3, ManageSieve filters, an authoritative name server, certificates from Let's Encrypt and a Docker Swarm kit.
+
+Not done yet (see [docs/roadmap.md](docs/roadmap.md)): JMAP, full-text search, folder sharing, SSO and LDAP, the Zimbra import tool. Do not put real mail in a
 development instance.
 
 Documentation is in [docs/](docs/README.md): the architecture, the roadmap, the designs and the operating guides.

@@ -332,7 +332,7 @@ pub trait DirectoryRepo: Send + Sync {
 /// rules). Only static text is rendered; caller data is always bound.
 pub(crate) mod sql {
     pub const INSERT_DOMAIN: &str =
-        "INSERT INTO domains (name, created_at) VALUES ($1, {NOW}) RETURNING id";
+        "INSERT INTO domains (name, created_at) SELECT $1, {NOW} WHERE NOT EXISTS (SELECT 1 FROM domain_aliases WHERE name = $1) RETURNING id";
     pub const INSERT_PLAN: &str =
         "INSERT INTO plans (name, config) VALUES ($1, $2{JSONB}) RETURNING id";
     pub const INSERT_ACCOUNT: &str = "INSERT INTO accounts \
