@@ -1011,7 +1011,7 @@ retarget_timers() {
   local u s="" self env_file
   [ "$(id -u)" = 0 ] || s="sudo -n"
   self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"; env_file="$(cd "$(dirname "$ENV_FILE")" && pwd)/$(basename "$ENV_FILE")"
-  for u in "${SYSTEMD_DIR:-/etc/systemd/system}"/rusty-swarm-{certs,backup}.service; do
+  for u in "${SYSTEMD_DIR:-/etc/systemd/system}"/rusty-swarm-{certs,backup,watch}.service; do
     [ -f "$u" ] || continue
     if $s sed -i "s|^ExecStart=[^ ]* --env [^ ]* |ExecStart=$self --env $env_file |" "$u" && $s systemctl daemon-reload; then echo "upgrade: ${u##*/} now runs this kit"
     else echo "upgrade: ${u##*/} still names the old kit: run 'certs install-timer' and 'backup install-timer' again" >&2; fi
@@ -1112,6 +1112,47 @@ cmd_certs_install_timer() {
   printf '[Unit]\nDescription=Rusty swarm: certificate sync every six hours\n\n[Timer]\nOnCalendar=%s\nPersistent=true\nRandomizedDelaySec=600\n\n[Install]\nWantedBy=timers.target\n' "$when" | $s tee "$unit.timer" >/dev/null
   $s systemctl daemon-reload && $s systemctl enable --now rusty-swarm-certs.timer >/dev/null
   echo "certs install-timer: rusty-swarm-certs.timer runs 'certs sync' every six hours"
+}
+
+# ---- watch: what stops quietly ---------------------------------------------------------------------------------------------------------------------------------------------------------------
+# A nightly backup that no longer runs, a disk filling, a certificate not renewed: nothing else says so. Prints what is wrong, sends it to ALERT_WEBHOOK when set, and fails (so the timer's unit does).
+cmd_watch() {
+  local problems="" line d used newest units="${SYSTEMD_DIR:-/etc/systemd/system}"
+  add() { problems="$problems- $1"$'\n'; }
+  while read -r line; do
+    [ -z "$line" ] || add "not at its replicas: $line"
+  done < <(sw stack services "$STACK_NAME" --format '{{.Name}} {{.Replicas}}' | awk '{ split($2, r, "/"); if (r[1] != r[2]) print $1 " " $2 }' || echo "docker does not answer")
+  for d in "$STATE_DIR" /var/lib/docker; do
+    used="$(df -P "$d" 2>/dev/null | awk 'NR == 2 { sub(/%/, "", $5); print $5 }')"
+    [ -z "$used" ] || [ "$used" -lt "$DISK_ALERT" ] || add "the disk of $d is $used% full"
+  done
+  newest="$(find "$STATE_DIR/backups" -name rusty.dump -mmin -1560 -size +0 2>/dev/null | head -1)"
+  [ -n "$newest" ] || add "no backup in the last 26 hours"
+  [ -f "$units/rusty-swarm-backup.timer" ] || add "no nightly backup timer (backup install-timer)"
+  if [ "$TLS_MODE" = acme ]; then
+    [ -f "$units/rusty-swarm-certs.timer" ] || add "no certificate timer (certs install-timer)"
+    [ ! -f "$STATE_DIR/tls/mail.crt" ] || openssl x509 -checkend $((14 * 86400)) -noout -in "$STATE_DIR/tls/mail.crt" >/dev/null 2>&1 || add "the certificate of the mail services ends within 14 days"
+  fi
+  if [ -z "$problems" ]; then echo "watch: nothing to report"; return 0; fi
+  printf 'watch: something is wrong on %s:\n%s' "$MAIL_HOST" "$problems" >&2
+  # The address is a secret of its own (it carries a token): given to curl on its standard input, so it is in no process list.
+  if [ -n "$ALERT_WEBHOOK" ]; then
+    printf 'url = "%s"\n' "$ALERT_WEBHOOK" | curl -fsS -m 20 -o /dev/null -K - --data-urlencode "text=$(printf '%s:\n%s' "$MAIL_HOST" "$problems")" || echo "watch: the alert could not be sent to ALERT_WEBHOOK" >&2
+  fi
+  return 1
+}
+
+cmd_watch_install_timer() {
+  local self env_file s="" unit="${SYSTEMD_DIR:-/etc/systemd/system}/rusty-swarm-watch" runas=""
+  [ "$(node_field "$(manager_name)" 2)" = local ] || die "watch install-timer: only for a Manager reached as 'local'. From elsewhere: run '$0 watch' from cron"
+  command -v systemctl >/dev/null 2>&1 || die "watch install-timer: no systemd here: run 'watch' from cron"
+  [ "$(id -u)" = 0 ] || s="sudo -n"
+  if [ "$(id -u)" != 0 ]; then runas="User=$(id -un)"$'\n'; elif [ -n "${SUDO_USER:-}" ]; then runas="User=$SUDO_USER"$'\n'; fi
+  self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"; env_file="$(cd "$(dirname "$ENV_FILE")" && pwd)/$(basename "$ENV_FILE")"
+  printf '[Unit]\nDescription=Rusty swarm: look for what stopped\n\n[Service]\nType=oneshot\n%sEnvironment=HOME=%s\nExecStart=%s --env %s watch\n' "$runas" "$HOME" "$self" "$env_file" | $s tee "$unit.service" >/dev/null
+  printf '[Unit]\nDescription=Rusty swarm: watch every six hours\n\n[Timer]\nOnCalendar=*-*-* 00/6:47:00\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n' | $s tee "$unit.timer" >/dev/null
+  $s systemctl daemon-reload && $s systemctl enable --now rusty-swarm-watch.timer >/dev/null
+  echo "watch install-timer: rusty-swarm-watch.timer runs 'watch' every six hours"
 }
 
 # ---- prune -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------

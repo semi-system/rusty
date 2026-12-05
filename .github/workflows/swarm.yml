@@ -105,6 +105,14 @@ jobs:
           sw migrate
           sw deploy
           sw verify
+      - name: watch says what is missing and nothing else is wrong
+        run: |
+          set -euo pipefail
+          sw() { bash deploy/swarm/rusty-swarm --env "$RUNNER_TEMP/swarm.env" "$@"; }
+          sw backup
+          out="$(sw watch 2>&1 || true)"; echo "$out"
+          grep -q 'no nightly backup timer' <<<"$out"
+          ! grep -Eq 'replicas|no backup in' <<<"$out"
       - name: What ran (on failure)
         if: failure()
         run: |
