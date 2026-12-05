@@ -325,7 +325,8 @@ pg_tool_as() {
     conn="$conn sslmode=disable"
   fi
   [ -z "$DB_HOSTADDR" ] || conn="$conn hostaddr=$DB_HOSTADDR"
-  { cat "$pwfile"; echo; cat; } | dk "$m" run --rm -i --cap-drop ALL --security-opt no-new-privileges:true "${net[@]}" "${mount[@]}" --entrypoint sh "$POSTGRES_IMAGE" \
+  { printf '%s
+' "$(cat "$pwfile")"; cat; } | dk "$m" run --rm -i --cap-drop ALL --security-opt no-new-privileges:true "${net[@]}" "${mount[@]}" --entrypoint sh "$POSTGRES_IMAGE" \
     -c 'IFS= read -r PGPASSWORD; export PGPASSWORD; exec $1 "$0"' "$conn" "$tool"
 }
 
