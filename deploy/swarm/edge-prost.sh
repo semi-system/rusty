@@ -264,7 +264,7 @@ cert_s3_put() { # NAME CERT-FILE KEY-FILE
 
 # EDGE=prost with ACME: prost-certd's certificate to the mail services (the Docker secrets tls_cert and tls_key), as `certs sync` does for HAProxy's. The image has no shell: `docker cp` reads the files.
 cmd_certs_sync_prost() {
-  local c dir="$STATE_DIR/tls" changed=0 pem_dir tmp
+  local c dir="$STATE_DIR/tls" pem_dir tmp
   read_names || true
   c="$(certd_container)"
   [ -n "$c" ] || { echo "certs sync: prost-certd is not running yet" >&2; return 1; }
@@ -275,15 +275,14 @@ cmd_certs_sync_prost() {
     rm -rf "$tmp"; echo "certs sync: prost-certd has no certificate for $MAIL_HOST yet" >&2; return 1
   fi
   if ! cmp -s "$pem_dir/fullchain.pem" "$dir/mail.crt"; then
-    ( umask 077; cp "$pem_dir/privkey.pem" "$dir/mail.key"; cp "$pem_dir/fullchain.pem" "$dir/mail.crt" )
-    ensure_secret tls_cert "$dir/mail.crt"
-    ensure_secret tls_key "$dir/mail.key"
+    ensure_secret tls_cert "$pem_dir/fullchain.pem"
+    ensure_secret tls_key "$pem_dir/privkey.pem"
     save_names
-    changed=1
+    ( umask 077; cp "$pem_dir/privkey.pem" "$dir/mail.key"; cp "$pem_dir/fullchain.pem" "$dir/mail.crt" )
   fi
   if [ "$CERT_S3" = 1 ]; then cert_s3_put edge "$pem_dir/fullchain.pem" "$pem_dir/privkey.pem" || true; fi
   rm -rf "$tmp"
-  if [ "$changed" = 1 ]; then echo "certs sync: a new certificate for $MAIL_HOST; the mail services move onto it"; cmd_deploy; else echo "certs sync: the certificates are current"; fi
+  deploy_certificate "$dir"
 }
 
 # What the edge presents: the Prost status and, for prost-certd, its certificate report (expiry and the next renewal), read inside the containers.

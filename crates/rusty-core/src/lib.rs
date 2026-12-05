@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod mbox_names;
 pub mod cidr;
 pub mod config;
 pub mod dns;

@@ -133,9 +133,13 @@ async fn copy_all(ctx: &Context, m: &Migration, s: &mut Session, mb: &Mailbox, p
             continue;
         };
         // A folder that cannot be opened is passed over; the rest goes on.
-        if s.examine(&rf.name).await.is_err() {
-            p.folders_done += 1;
-            continue;
+        match s.examine(&rf.name).await {
+            Ok(_) => {}
+            Err(PullError::Protocol) => {
+                p.folders_done += 1;
+                continue;
+            }
+            Err(e) => return Err(e.word()),
         }
         for uid in s.uids().await.map_err(PullError::word)? {
             let got = match s.fetch(uid).await {

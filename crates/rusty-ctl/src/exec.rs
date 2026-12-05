@@ -751,7 +751,11 @@ async fn domain_restore(env: &mut CtlEnv<'_>, dir: &std::path::Path) -> Result<O
     for a in jget(&roster, "accounts").as_array().map_or(&[][..], Vec::as_slice) {
         let Some(addr) = jget(a, "address").as_str() else { continue };
         let (local, _) = parse_address(addr).map_err(|e| map_error(&e, "address"))?;
-        let file = dir.join("mail").join(format!("{}.mbox", local.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+') { c } else { '_' }).collect::<String>()));
+        let mut file = dir.join("mail").join(format!("{}.mbox", rusty_core::mbox_names::backup_file_name(&local)));
+        if !file.is_file() {
+            // A backup made before the names were told apart.
+            file = dir.join("mail").join(format!("{}.mbox", local.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+') { c } else { '_' }).collect::<String>()));
+        }
         if !file.is_file() {
             without_mail.push(addr.to_owned());
             continue;

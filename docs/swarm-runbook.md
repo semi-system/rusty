@@ -22,13 +22,13 @@ tar xzf rusty-deploy-<release>.tar.gz && cd rusty-deploy-<release>
   come up is rolled back by the swarm by itself (`failure_action: rollback`).
 * While it rolls, `docker service ls` shows `3/2` for a minute: a new task is started before the old one stops. A `verify` in that minute can fail once; run it again.
 * A key added to a configuration that an older image refuses (`ADMIN_PROXY`, for one) is switched on **after** the image that knows it is deployed: deploy the new images first, set the switch second.
-* After the upgrade the timer of `backup install-timer` and the kit directory: the timer's unit names the directory of the kit that installed it; run `backup install-timer` again from the new kit.
+* After the upgrade the timer of `backup install-timer` and the kit directory: the timer's unit names the directory of the kit that installed it; `upgrade` points the installed timers at the new kit (and says so if it could not).
 
 ## Rollback
 
 * **A release that applied no migration** (the same `applied N` for both): set the old `IMAGE_TAG` and run `deploy`.
 * **A release that applied a migration**: the old images refuse a newer schema (the migration job says so and the services do not start; the database is untouched). Go forward again, or restore the backup the
-  upgrade took first (`backup.md`, "The swarm"): `docker stack rm rusty`, `restore FILE`, `prepare db`, `migrate`, old `IMAGE_TAG`, `deploy`. Mail accepted after that backup is lost by this path: stop
+  upgrade took first (`backup.md`, "The swarm"): `restore FILE` (it stops the services itself; do **not** remove the stack, the database is in it), then, **from the old kit**, `migrate` and `deploy`. Mail accepted after that backup is lost by this path: stop
   `smtp-in` first (`docker service scale rusty_smtp-in=0`; senders retry for days) and take a second backup of the new state before restoring.
 * The edge only: `EDGE=haproxy` and `deploy` puts HAProxy back as the edge (the Prost pilot, if it was there, goes).
 
@@ -55,7 +55,7 @@ tar xzf rusty-deploy-<release>.tar.gz && cd rusty-deploy-<release>
 * **The edge**: `logs edge` (HAProxy) or `edge status` and `logs edge-prost` (Prost). Prost marks a service task unhealthy after three failed probes in a row (`fall = 3`) and takes it out for a while after 20
   failed forwards in five seconds; HAProxy queues instead.
 * **Disk full**: `docker system df`; the volumes `pgdata`, `s3data` (when RustFS is in the stack), `prom_data`, `clamdb`, and `STATE_DIR/backups`.
-* **The whole machine is lost**: a new node, the kit of the release, the same `swarm.env` and **`STATE_DIR` (the keys!)**, then the restore of `backup.md`: `prepare secrets`, `prepare configs`, `restore FILE`, `prepare db`,
+* **The whole machine is lost**: a new node, the kit of the release, the same `swarm.env` and **`STATE_DIR` (the keys!)**, then the restore of `backup.md`: `init`, `restore FILE`,
   `migrate`, `deploy`, the mail (`blobs.tar.gz` into the RustFS volume, or your bucket), and `verify`.
 
 ## Changing a host name (drilled 2026-12-02: `mx.` and `mail.` to one name, `mail.`)

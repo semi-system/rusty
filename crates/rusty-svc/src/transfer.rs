@@ -89,13 +89,14 @@ async fn export(ctx: &Context, t: &Transfer) -> std::result::Result<Done, Failed
             let Some(last) = page.last() else { break };
             after = last.uid;
             for m in &page {
-                // A message that cannot be read (its body is gone) is counted and skipped, not a reason to lose the rest.
+                // A message whose body is gone is counted and skipped, not a reason to lose the rest; a store that is down fails the export.
                 match mb.get_raw(m.id).await {
                     Ok(raw) => {
                         mbox::write_message_in(&mut buf, m.internal_date, m.flags, Some(&f.name), &raw);
                         done.messages += 1;
                     }
-                    Err(_) => done.skipped += 1,
+                    Err(rusty_core::Error::NotFound(_)) => done.skipped += 1,
+                    Err(e) => return Err((word_of(&e), Done { ..done })),
                 }
                 if buf.len() >= PIECE {
                     flush(ctx, t, &mut buf, &mut seq, &mut done).await?;

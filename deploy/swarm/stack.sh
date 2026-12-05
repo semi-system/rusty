@@ -882,7 +882,7 @@ cmd_backup() { # [DIR] [--with-keys] [--with-blobs] [--keep N] | verify [FILE] |
     install-timer) shift; cmd_backup_install_timer; return ;;
     fetch) shift; cmd_backup_fetch "$@"; return ;;
   esac
-  local dir out="$STATE_DIR/backups" keys=0 blobs=0 keep="${BACKUP_KEEP:-0}"
+  local dir out="$STATE_DIR/backups" keys=0 blobs=0 blobrc=0 keep="${BACKUP_KEEP:-0}"
   while [ $# -gt 0 ]; do case "$1" in --with-keys) keys=1; shift ;; --with-blobs) blobs=1; shift ;; --keep) keep="${2:?--keep needs a number}"; shift 2 ;; *) out="$1"; shift ;; esac; done
   [[ "$keep" =~ ^[0-9]+$ ]] || die "backup: --keep (BACKUP_KEEP) is a number of backups to keep (0: keep all)"
   dir="$out/$(date -u +%Y%m%dT%H%M%SZ)"
@@ -897,8 +897,7 @@ cmd_backup() { # [DIR] [--with-keys] [--with-blobs] [--keep N] | verify [FILE] |
   if [ "$blobs" = 1 ]; then
     [ "$S3_IN_STACK" = 1 ] || { rm -rf "$dir"; die "backup: --with-blobs copies the RustFS of the stack; with an S3 of your own replicate the bucket there"; }
     ( umask 077; sw run --rm --user 0 --cap-drop ALL --cap-add DAC_READ_SEARCH --security-opt no-new-privileges:true -v "${STACK_NAME}_s3data:/d:ro" --entrypoint tar "$(lock_ref 'curlimages/curl:8.15.0')" czf - -C /d . > "$dir/blobs.tar.gz" ) \
-      || { rm -rf "$dir"; die "backup: the copy of the RustFS volume failed"; }
-    [ -s "$dir/blobs.tar.gz" ] || { rm -rf "$dir"; die "backup: the copy of the RustFS volume is empty"; }
+      && [ -s "$dir/blobs.tar.gz" ] || { rm -f "$dir/blobs.tar.gz"; blobs=0; blobrc=1; echo "backup: the copy of the RustFS volume failed; the database dump is kept" >&2; }
   fi
   # The copy off the machine (BACKUP_S3_BUCKET): encrypted here, put on the bucket, the MANIFEST last. A failure leaves the local backup in place and makes this command fail, so that the nightly timer's unit fails and the alert fires.
   local s3rc=0 where="local only"
@@ -910,7 +909,7 @@ cmd_backup() { # [DIR] [--with-keys] [--with-blobs] [--keep N] | verify [FILE] |
   if [ "$blobs" = 1 ]; then echo "backup: $dir ($(wc -c < "$dir/rusty.dump") bytes of database,$(wc -c < "$dir/blobs.tar.gz") bytes of mail)."
   else echo "backup: $dir ($(wc -c < "$dir/rusty.dump") bytes of database). The S3 bucket is not in it (add --with-blobs for the RustFS of the stack)."; fi
   # Keep the newest N (only directories this tool made: a timestamp as the name).
-  if [ "$keep" -gt 0 ]; then
+  if [ "$keep" -gt 0 ] && [ "$blobrc" = 0 ]; then
     local old n=0 d
     # The directories of this tool, newest first (the names sort as the times do); the glob matches only a time stamp.
     for d in $(printf '%s\n' "$out"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z | sort -r); do
@@ -919,6 +918,7 @@ cmd_backup() { # [DIR] [--with-keys] [--with-blobs] [--keep N] | verify [FILE] |
       [ "$n" -le "$keep" ] || { old="${d##*/}"; rm -rf "${out:?}/$old"; echo "backup: removed the old backup $old"; }
     done
   fi
+  [ "$blobrc" = 0 ] || die "backup: the database is in $dir, but the mail of the RustFS volume is NOT"
   [ "$s3rc" = 0 ] || die "backup: the backup is made here ($dir), but its copy to S3 failed: look at the message above"
   if [ "$keys" = 0 ]; then echo "backup: the sealing key ($STATE_DIR/keys/unseal.key) is NOT in it, on purpose: keep a copy of it somewhere else (without it the tenants' stored credentials cannot be read), or add --with-keys. The key of the second factor of the webmail ($STATE_DIR/keys/webmail_totp.key) is in the same directory: without it, people who turned the second factor on cannot sign in." >&2; fi
 }
@@ -974,12 +974,33 @@ cmd_backup_install_timer() {
   echo "backup install-timer: rusty-swarm-backup.timer makes a backup every night at 02:30 (keeping $keep) and checks it by restoring it into a scratch database"
 }
 
-cmd_restore() { # DUMP-FILE: into the database of the inventory; the services should be stopped (docker stack rm rusty) while it runs
+cmd_restore() { # DUMP-FILE: replaces the database of the inventory; the services that use it are stopped here and started by the next deploy
   local f="${1:?usage: restore FILE (a rusty.dump made by backup)}"
   [ -s "$f" ] || die "restore: $f is not a file"
   [ -r "$DB_ADMIN_PASSWORD_FILE" ] || die "restore: DB_ADMIN_PASSWORD_FILE is not readable"
-  pg_tool_as "pg_restore --clean --if-exists --no-owner -d" "$DB_ADMIN_USER" "$DB_ADMIN_PASSWORD_FILE" < "$f" || die "restore: pg_restore reported errors (see above)"
-  echo "restore: done; run 'prepare db' (the roles' rights), 'migrate' and 'deploy'"
+  [ "$(head -c 5 "$f")" = PGDMP ] || die "restore: $f is not a dump made by backup; nothing was changed"
+  # Every service but the database and the S3 of the stack is stopped (removing the stack would remove the database with it).
+  local s
+  for s in $(sw service ls --filter "label=com.docker.stack.namespace=$STACK_NAME" --format '{{.Name}}'); do
+    case "$s" in "${STACK_NAME}_db" | "${STACK_NAME}_s3" | "${STACK_NAME}_resolver") ;; *) sw service scale --detach=false "$s=0" >/dev/null || die "restore: $s could not be stopped; nothing was changed" ;; esac
+  done
+  # An empty schema, then the dump AS ITS OWNER (the migrator): restored as the admin login, the objects would belong to it and the next migration could not read them. The rights come with `migrate`.
+  printf 'DROP SCHEMA public CASCADE;\nCREATE SCHEMA public;\n' | psql_as "$DB_ADMIN_USER" "$DB_ADMIN_PASSWORD_FILE" >/dev/null || die "restore: the schema could not be emptied"
+  cmd_prepare_db
+  pg_tool_as "pg_restore --role=rusty_migrator --no-owner --no-privileges --exit-on-error -d" "$DB_ADMIN_USER" "$DB_ADMIN_PASSWORD_FILE" < "$f" || die "restore: pg_restore reported errors (see above)"
+  echo "restore: done; run 'migrate' and 'deploy'"
+}
+
+# The timers name the directory of the kit that installed them: after an upgrade they must run this one, or the next certificate would redeploy the old release.
+retarget_timers() {
+  local u s="" self env_file
+  [ "$(id -u)" = 0 ] || s="sudo -n"
+  self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"; env_file="$(cd "$(dirname "$ENV_FILE")" && pwd)/$(basename "$ENV_FILE")"
+  for u in "${SYSTEMD_DIR:-/etc/systemd/system}"/rusty-swarm-{certs,backup}.service; do
+    [ -f "$u" ] || continue
+    if $s sed -i "s|^ExecStart=[^ ]* --env [^ ]* |ExecStart=$self --env $env_file |" "$u" && $s systemctl daemon-reload; then echo "upgrade: ${u##*/} now runs this kit"
+    else echo "upgrade: ${u##*/} still names the old kit: run 'certs install-timer' and 'backup install-timer' again" >&2; fi
+  done
 }
 
 # A new release: unpack its kit over the same swarm.env and STATE_DIR and run this. A backup first (a migration is forward only: the way back is a restore), then the secrets and configs that
@@ -994,6 +1015,7 @@ cmd_upgrade() {
   cmd_prepare_configs
   cmd_migrate
   cmd_deploy
+  retarget_timers
   cmd_prune
   echo "upgrade: done"
 }
@@ -1009,7 +1031,7 @@ cmd_certs_sync() {
   if [ "$TLS_MODE" != acme ]; then echo "certs sync: TLS_MODE is $TLS_MODE: nothing to do"; return 0; fi
   # Prost is the edge: its certificate comes from prost-certd, not from HAProxy's runtime socket.
   if [ "$EDGE" = prost ]; then cmd_certs_sync_prost; return; fi
-  local c name host pem changed=0 dir="$STATE_DIR/tls" s3_changed=0
+  local c name host pem dir="$STATE_DIR/tls" s3_changed=0
   read_names || true
   c="$(edge_container)"
   [ -n "$c" ] || { echo "certs sync: the edge is not running yet" >&2; return 1; }
@@ -1030,17 +1052,23 @@ cmd_certs_sync() {
       if cert_s3_put "$name" "$dir/$name.acme.crt.new" "$dir/$name.acme.key.new"; then ( umask 077; cp "$dir/$name.acme.crt.new" "$dir/$name.s3.crt" ); s3_changed=1; fi
     fi
     if [ "$name" = mail ] && ! cmp -s "$dir/mail.acme.crt.new" "$dir/mail.crt"; then
-      ( umask 077; cp "$dir/mail.acme.key.new" "$dir/mail.key"; cp "$dir/mail.acme.crt.new" "$dir/mail.crt" )
-      ensure_secret tls_cert "$dir/mail.crt"
-      ensure_secret tls_key "$dir/mail.key"
+      ensure_secret tls_cert "$dir/mail.acme.crt.new"
+      ensure_secret tls_key "$dir/mail.acme.key.new"
       save_names
-      changed=1
+      ( umask 077; cp "$dir/mail.acme.key.new" "$dir/mail.key"; cp "$dir/mail.acme.crt.new" "$dir/mail.crt" )
     fi
     rm -f "$dir/$name.acme.key.new" "$dir/$name.acme.crt.new" "$dir/$name.acme.pem.new"
   done
   ! hosts_served || cmd_certs_hosts "$c" || return 1
   if [ "$s3_changed" = 1 ] && [ "$EDGE" = prost-pilot ]; then sw service update --force --detach=false "${STACK_NAME}_edge-prost" >/dev/null 2>&1 || echo "certs sync: the Prost pilot could not be restarted onto the new certificate" >&2; fi
-  if [ "$changed" = 1 ]; then echo "certs sync: a new certificate for $MAIL_HOST; the mail services move onto it"; cmd_deploy; else echo "certs sync: the certificates are current"; fi
+  deploy_certificate "$dir"
+}
+
+# The mail services move onto mail.crt, and it is marked as theirs only when the deploy succeeded: a run that failed half way is taken up again by the next one.
+deploy_certificate() { # DIR
+  if cmp -s "$1/mail.crt" "$1/mail.deployed.crt"; then echo "certs sync: the certificates are current"; return 0; fi
+  echo "certs sync: a new certificate for $MAIL_HOST; the mail services move onto it"
+  cmd_deploy && ( umask 077; cp "$1/mail.crt" "$1/mail.deployed.crt" )
 }
 
 # After the first deploy the edge needs a minute to get its certificates: try until they are there.

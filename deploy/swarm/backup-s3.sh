@@ -42,8 +42,7 @@ backup_s3() { # VERB ARG [FILE]
   local run=(sw run --rm --cap-drop ALL --read-only --user "$uid" "${net[@]}" -v "$tmp:/c" "$img" -sS --fail-with-body --connect-timeout 15 --max-time 3600 -K /c/curl.cfg --aws-sigv4 "aws:amz:${BACKUP_S3_REGION:-us-east-1}:s3" -H "x-amz-content-sha256: UNSIGNED-PAYLOAD")
   case "$verb" in
     put)
-      on "$mgr" sh -c "umask 077; cat > $tmp/body" < "$file"
-      "${run[@]}" -T /c/body "$url/$arg" >/dev/null || rc=1 ;;
+      on "$mgr" sh -c "umask 077; cat > $tmp/body" < "$file" && "${run[@]}" -T /c/body "$url/$arg" >/dev/null || rc=1 ;;
     get)
       "${run[@]}" -o /c/body "$url/$arg" >/dev/null || rc=1
       [ "$rc" != 0 ] || on "$mgr" cat "$tmp/body" > "$file" ;;
@@ -80,9 +79,10 @@ backup_s3_upload() { # DIR
   for f in rusty.dump keys blobs.tar.gz; do
     [ -e "$dir/$f" ] || continue
     # The keys are one archive; what the MANIFEST holds is the sum of what is encrypted, in clear.
-    if [ "$f" = keys ]; then name="keys.tar.gz"; tar czf "$tmp/$name" -C "$dir" keys; src="$tmp/$name"; else name="$f"; src="$dir/$f"; fi
+    # (Called from an `if`, where `set -e` is off: every step says for itself that it failed, or a half-written copy would push the good ones out.)
+    if [ "$f" = keys ]; then name="keys.tar.gz"; tar czf "$tmp/$name" -C "$dir" keys || { rm -rf "$tmp"; echo "backup: the keys could not be packed" >&2; return 1; }; src="$tmp/$name"; else name="$f"; src="$dir/$f"; fi
     printf '%s  %s\n' "$(sha256sum < "$src" | cut -d' ' -f1)" "$name" >> "$manifest"
-    backup_encrypt < "$src" > "$tmp/$name.enc"
+    backup_encrypt < "$src" > "$tmp/$name.enc" || { rm -rf "$tmp"; echo "backup: $name could not be encrypted" >&2; return 1; }
     [ "$f" != keys ] || rm -f "$tmp/$name"
     backup_s3 put "$prefix/$name.enc" "$tmp/$name.enc" || { rm -rf "$tmp"; echo "backup: $name could not be put on s3://$BACKUP_S3_BUCKET/$prefix/" >&2; return 1; }
     rm -f "$tmp/$name.enc"

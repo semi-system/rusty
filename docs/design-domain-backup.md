@@ -32,6 +32,7 @@ On the domain's page, a panel **Backup** (off, with the words of the decision ab
   domain.json                    the domain's settings (the fields of the admin web, without secrets), its aliases and lists
   accounts.json                  every account: address, status, plan, quota, its aliases; no password hash, no key
   mail/<account>.mbox            all the mail of the account, every folder (the mbox of docs/design-mailbox-tools.md: X-Rusty-Folder and flags)
+                                 (in a file name every byte but letters, digits and `. - _ +` is written `~` and its hex, so no two accounts share a file)
   calendars/<account>/<name>.ics every calendar: one VCALENDAR with the events, to-dos and the time zones they use
   contacts/<account>/<name>.vcf  every address book: the vCards one after the other
   MANIFEST                       put LAST: the files with their sizes and SHA-256, the counts, the start and end of the run, the version of this format
