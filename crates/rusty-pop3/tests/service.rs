@@ -487,3 +487,20 @@ async fn a_protocol_switched_off_in_the_database_answers_with_an_error_and_close
     assert!(line.starts_with("-ERR") && line.contains("turned off"), "{line}");
     assert!(off.try_line().await.is_none(), "the connection is closed");
 }
+
+#[tokio::test]
+async fn a_message_moved_out_of_the_inbox_during_the_session_is_not_removed_from_where_it_went() {
+    let w = world().await;
+    let ctx = w.ctx().await;
+    let acc = w.account("alice@one.test", "correct horse").await;
+    let (id, _) = w.deliver(&ctx, acc, M1).await;
+    let mut c = Conn::open(handler(ctx.clone(), Port::Implicit), true);
+    c.line().await;
+    c.login("alice@one.test", "correct horse").await;
+    assert_eq!(c.status("DELE 1").await, "+OK message 1 deleted");
+    let mb = ctx.hub.open_for(acc).await.unwrap();
+    let archive = mb.create_folder(None, "Kept").await.unwrap();
+    mb.move_message(rusty_core::MessageId(id), archive).await.unwrap();
+    assert_eq!(c.status("QUIT").await, "+OK bye");
+    assert_eq!(mb.list_folder(archive, 0, 10).await.unwrap().len(), 1);
+}

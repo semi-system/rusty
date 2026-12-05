@@ -80,3 +80,13 @@ it('asks for contacts with the query escaped and returns the items', async () =>
     expect(addressesOf('  ')).toEqual([]);
   });
 });
+
+describe('two people in one browser', () => {
+  it('a refused write is not sent again as the other person', async () => {
+    const { doFetch, seen } = fake([{ body: { address: 'a@b.test', csrf: 'old' } }, { status: 403, body: { error: 'forbidden' } }, { body: { address: 'x@b.test', csrf: 'new' } }]);
+    const api = createApi(doFetch);
+    await api.signIn('a@b.test', 'pw');
+    await expect(api.send({ to: [], cc: [], bcc: [], subject: '', text: '' })).rejects.toMatchObject({ status: 403 });
+    expect(seen).toHaveLength(3);
+  });
+});

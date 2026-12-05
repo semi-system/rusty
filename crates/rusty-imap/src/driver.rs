@@ -30,15 +30,12 @@ struct StreamSink<'a>(&'a mut BoxedStream);
 #[async_trait]
 impl Sink for StreamSink<'_> {
     async fn write(&mut self, bytes: &[u8]) -> std::io::Result<()> {
-        match tokio::time::timeout(WRITE_TIMEOUT, async {
-            self.0.write_all(bytes).await?;
-            self.0.flush().await
-        })
-        .await
-        {
-            Ok(r) => r,
-            Err(_) => Err(std::io::ErrorKind::TimedOut.into()),
+        // The time limit is for a write that makes no progress, not for the whole reply: a large message on a slow line takes as long as it takes.
+        let timed_out = || std::io::Error::from(std::io::ErrorKind::TimedOut);
+        for piece in bytes.chunks(64 * 1024) {
+            tokio::time::timeout(WRITE_TIMEOUT, self.0.write_all(piece)).await.map_err(|_| timed_out())??;
         }
+        tokio::time::timeout(WRITE_TIMEOUT, self.0.flush()).await.map_err(|_| timed_out())?
     }
 }
 

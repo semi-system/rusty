@@ -179,6 +179,8 @@ impl Framer {
                     }
                     let Some(marker) = literal_marker(line) else {
                         let cmd: Vec<u8> = self.buf.drain(..line_end).collect();
+                        // A large APPEND must not leave its room allocated for the life of the connection.
+                        self.buf.shrink_to(64 * 1024);
                         self.reset();
                         return Frame::Command(cmd);
                     };

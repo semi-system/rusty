@@ -262,6 +262,12 @@ export const Compose: Component<{ api: Api; from: string; start: Start; onClose:
     timer = setTimeout(() => void keep().catch(() => undefined), files().length > 0 ? AUTOSAVE_FILES_MS : AUTOSAVE_MS);
   });
   onCleanup(() => clearTimeout(timer));
+  // Closing or reloading the tab with something not saved yet is asked about by the browser.
+  const unsaved = (e: BeforeUnloadEvent) => {
+    if (mark() !== kept) e.preventDefault();
+  };
+  window.addEventListener('beforeunload', unsaved);
+  onCleanup(() => window.removeEventListener('beforeunload', unsaved));
 
   // A formatted draft, and the formatted message that is answered or forwarded, are read into blocks (never put into the page as markup).
   onMount(async () => {

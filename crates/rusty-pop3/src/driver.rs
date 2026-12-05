@@ -191,8 +191,21 @@ impl Backend for Rusty {
 
     async fn expunge(&mut self, ids: &[i64]) -> Result<(), ()> {
         let mailbox = self.mailbox.as_ref().ok_or(())?;
+        let inbox = mailbox.list_folders().await.map_err(|_| ())?.into_iter().find(|f| f.role == "inbox").ok_or(())?.id;
         for batch in ids.chunks(EXPUNGE_BATCH) {
-            let ids: Vec<MessageId> = batch.iter().copied().map(MessageId).collect();
+            // A message moved out of the Inbox since the session began (a phone, the webmail) is not removed from where it went.
+            let mut here = Vec::with_capacity(batch.len());
+            for id in batch.iter().copied().map(MessageId) {
+                match mailbox.get_message(id).await {
+                    Ok(m) if m.folder == inbox => here.push(id),
+                    Ok(_) | Err(Error::NotFound(_)) => {}
+                    Err(_) => return Err(()),
+                }
+            }
+            if here.is_empty() {
+                continue;
+            }
+            let ids = here;
             // A message that is no longer there is not a failure: someone else removed it.
             mailbox.expunge_many(&ids).await.map_err(|_| ())?;
         }
@@ -204,11 +217,13 @@ async fn write_all(stream: &mut BoxedStream, bytes: &[u8]) -> bool {
     if bytes.is_empty() {
         return true;
     }
-    matches!(tokio::time::timeout(WRITE_TIMEOUT, async {
-        stream.write_all(bytes).await?;
-        stream.flush().await
-    })
-    .await, Ok(Ok(())))
+    // The time limit is for a write that makes no progress, not for the whole message.
+    for piece in bytes.chunks(64 * 1024) {
+        if !matches!(tokio::time::timeout(WRITE_TIMEOUT, stream.write_all(piece)).await, Ok(Ok(()))) {
+            return false;
+        }
+    }
+    matches!(tokio::time::timeout(WRITE_TIMEOUT, stream.flush()).await, Ok(Ok(())))
 }
 
 /// Serve one connection to its end.
@@ -239,6 +254,13 @@ async fn run(mut session: Session, mut backend: Rusty, mut stream: BoxedStream, 
             next = session.line(&line, &mut backend, &mut out).await;
             if next != Step::Continue {
                 break;
+            }
+            // Pipelined commands: a large answer goes out before the next one is made, or a line of RETRs would hold them all in memory.
+            if out.len() >= 64 * 1024 {
+                if !write_all(&mut stream, &out).await {
+                    return;
+                }
+                out = Vec::new();
             }
         }
         if next == Step::Continue && pending.len() > session.line_limit() {
