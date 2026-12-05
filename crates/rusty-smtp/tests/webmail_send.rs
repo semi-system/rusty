@@ -93,3 +93,19 @@ async fn the_sending_budget_of_the_account_applies() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_message_of_an_account_closed_meanwhile_is_not_sent() {
+    for_each_backend(|b| async move {
+        let (alice, bob) = b.seed().await;
+        let (ctx, blobs) = make_context(&b).await;
+        let h = handler(&ctx, 100);
+        let id = queue(&b, &ctx, alice, "alice@example.net", &["bob@example.net", "far@elsewhere.example"], GOOD).await;
+        ctx.directory.set_status(alice, rusty_directory::AccountStatus::Disabled).await.unwrap();
+        while WebmailSendService::run_once(&h, &ctx).await.unwrap() {}
+        assert_eq!(state(&b, alice, id).await, ("failed".to_owned(), Some("not_yours".to_owned())));
+        assert!(b.inbox(bob, &blobs).await.is_empty());
+        assert_eq!(b.count("jobs").await, 0);
+    })
+    .await;
+}

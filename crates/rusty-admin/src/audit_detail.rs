@@ -8,7 +8,8 @@ const MAX_VALUE: usize = 120;
 const MAX_TOTAL: usize = 3500;
 const HIDDEN: &str = "(hidden)";
 /// Names (lower case, as a part of the field name) whose values are never written.
-const SECRET_PARTS: [&str; 10] = ["pass", "secret", "token", "private", "pem", "code", "totp", "cred", "seal", "key"];
+// `csv` is the account import: its lines carry passwords.
+const SECRET_PARTS: [&str; 11] = ["csv", "pass", "secret", "token", "private", "pem", "code", "totp", "cred", "seal", "key"];
 /// Fields that carry the word but are settings, not secrets.
 const SETTINGS: [&str; 2] = ["password_min_length", "password_classes"];
 
@@ -104,6 +105,12 @@ mod tests {
             assert!(!s.contains(never), "{never} leaked in {s}");
         }
         assert!(s.contains("\"password\":\"(hidden)\"") && s.contains("\"secret_key\":\"(hidden)\"") && s.contains("\"otp_code\":\"(hidden)\""));
+    }
+
+    #[test]
+    fn the_lines_of_an_account_import_are_never_written() {
+        let s = summarize(br#"{"csv":"alice,Secret-pass-1","dry_run":true}"#).unwrap();
+        assert!(!s.contains("Secret-pass-1") && s.contains("\"csv\":\"(hidden)\""), "{s}");
     }
 
     #[test]

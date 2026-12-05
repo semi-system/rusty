@@ -353,6 +353,11 @@ impl DirectoryRepo for PgRepo {
         })
     }
 
+    async fn password_changed_at(&self, account: AccountId) -> Result<Option<i64>> {
+        let at: Option<Option<i64>> = sqlx::query_scalar(r(sql::PASSWORD_CHANGED_AT)).bind(account.0).fetch_optional(self.store.pool()).await.map_err(map_db_error)?;
+        Ok(at.flatten())
+    }
+
     async fn account_auth(&self, account: AccountId) -> Result<Option<AuthRow>> {
         let row: Option<(String, Option<String>)> = sqlx::query_as(r(sql::ACCOUNT_AUTH))
             .bind(account.0)

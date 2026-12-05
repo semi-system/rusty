@@ -52,6 +52,12 @@ impl WebmailSendService {
             Ok(_) | Err(rusty_core::Error::NotFound(_) | rusty_core::Error::Invalid(_)) => return Err(SubmitRefusal::NotYours.word()),
             Err(_) => return Err(SubmitRefusal::Busy.word()),
         }
+        // A message may wait in the outbox for months: an account closed in the meantime sends nothing.
+        match ctx.directory.account_status(item.account).await {
+            Ok(Some(rusty_directory::AccountStatus::Active)) => {}
+            Ok(_) => return Err(SubmitRefusal::NotYours.word()),
+            Err(_) => return Err(SubmitRefusal::Busy.word()),
+        }
         let hash = BlobHash::parse(&item.blob_hash).map_err(|_| "failed")?;
         let bytes: Bytes = ctx.blobs.get(&hash).await.map_err(|_| "failed")?;
         let identity = Identity { account: item.account, address: item.sender.clone() };

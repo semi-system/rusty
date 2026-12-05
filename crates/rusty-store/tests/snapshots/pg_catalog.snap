@@ -12,6 +12,7 @@ COLUMN accounts.password_set boolean nullable=YES identity=NO/ collation= defaul
 COLUMN accounts.last_login_at bigint nullable=YES identity=NO/ collation= default=
 COLUMN accounts.closed_at bigint nullable=YES identity=NO/ collation= default=
 COLUMN accounts.must_change_password boolean nullable=NO identity=NO/ collation= default=false
+COLUMN accounts.password_changed_at bigint nullable=YES identity=NO/ collation= default=
 COLUMN address_owners.domain_id bigint nullable=NO identity=NO/ collation= default=
 COLUMN address_owners.local_part text nullable=NO identity=NO/ collation=C default=
 COLUMN address_owners.owner_kind text nullable=NO identity=NO/ collation= default=

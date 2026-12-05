@@ -385,10 +385,12 @@ fn with_pictures(raw: &[u8], mut html: String, attachments: &[mail::Attachment])
             continue;
         }
         let Some((_, bytes)) = mail::attachment(raw, n) else { continue };
-        if bytes.len() > left {
+        // Every place that names the picture gets a copy of it, so every one is paid for.
+        let cost = bytes.len().saturating_mul(html.matches(&named).count());
+        if cost > left {
             continue;
         }
-        left -= bytes.len();
+        left -= cost;
         html = html.replace(&named, &format!("data-part=\"{n}\" src=\"data:{};base64,{}\"", a.content_type, STANDARD.encode(bytes)));
     }
     html
@@ -405,5 +407,26 @@ mod picture_tests {
         let out = with_pictures(raw, v.html.clone().unwrap(), &v.attachments);
         assert!(out.contains("data-part=\"0\" src=\"data:image/png;base64,QUJD\""), "{out}");
         assert!(out.contains("src=\"cid:y\""), "a drawing that can carry script stays out: {out}");
+    }
+
+    #[test]
+    fn a_picture_named_over_and_over_is_paid_for_every_time() {
+        let raw = b"Content-Type: multipart/related; boundary=b
+
+--b
+Content-Type: text/html
+
+h
+--b
+Content-Type: image/png
+Content-ID: <x>
+Content-Transfer-Encoding: base64
+
+QUJD
+--b--
+";
+        let v = mail::view(raw);
+        let html = "<img src=\"cid:x\">".repeat(MAX_INLINE_BYTES / 3 + 1);
+        assert_eq!(with_pictures(raw, html.clone(), &v.attachments), html);
     }
 }
