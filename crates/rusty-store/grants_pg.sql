@@ -66,6 +66,7 @@ BEGIN
     GRANT SELECT ON ALL TABLES IN SCHEMA public TO rusty_ro;
     REVOKE SELECT ON accounts FROM rusty_ro;
     REVOKE SELECT ON sealed_secrets FROM rusty_ro;
+    REVOKE SELECT ON app_passwords, totp, totp_recovery FROM rusty_ro;   -- hashes and the second factor are not for reporting
     SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position) INTO cols
       FROM information_schema.columns
       WHERE table_schema = 'public' AND table_name = 'accounts' AND column_name <> 'password_hash';

@@ -87,7 +87,8 @@ export function toBlocks(root: Node): Block[] {
   let loose: Node[] = [];
   const flush = () => {
     if (loose.length === 0) return;
-    const holder = document.createElement('div');
+    // In the document of the quoted message, not the live one: nothing in it loads or runs.
+    const holder = (root.ownerDocument ?? document).createElement('div');
     loose.forEach((n) => holder.appendChild(n.cloneNode(true)));
     loose = [];
     const lines = linesOf(holder);

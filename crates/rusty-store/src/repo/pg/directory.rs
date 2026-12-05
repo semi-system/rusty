@@ -44,12 +44,13 @@ async fn revoke_all_in(c: &mut PgConnection, account: AccountId, now: Option<i64
 impl DirectoryRepo for PgRepo {
     async fn create_domain(&self, name: &str) -> Result<DomainId> {
         check_text(name, MAX_DOMAIN_BYTES)?;
-        let id: i64 = sqlx::query_scalar(r(sql::INSERT_DOMAIN))
+        let id: Option<i64> = sqlx::query_scalar(r(sql::INSERT_DOMAIN))
             .bind(name)
-            .fetch_one(self.store.pool())
+            .fetch_optional(self.store.pool())
             .await
             .map_err(map_db_error)?;
-        Ok(DomainId(id))
+        // No row: the name is an alias of another domain, whose mail it would take over.
+        id.map(DomainId).ok_or_else(|| Error::Conflict("the name is a domain alias".into()))
     }
 
     async fn create_plan(&self, name: &str, config: &str) -> Result<PlanId> {

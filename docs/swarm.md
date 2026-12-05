@@ -84,8 +84,8 @@ replica takes its share and a replica that stops answering is taken out.
   the new one starts), the **database** and the **object store** (one task each, they hold the data): updating those stops them for a moment, and so does the first `upgrade` that moves the stack from one task to two
   (the memory is not doubled: the limits are the same 80 % of the nodes, divided over every task, so each task of a service gets a smaller share, `limits.txt`; a node too small for the minimum of every task makes the command stop and say so, and `REPLICAS_DEFAULT=1` goes back). The admin console is one task: its sessions are in its own memory unless `VALKEY=1`, and the setup token and the live updates belong to one
   process; `REPLICAS_ADMIN=2` is accepted only with `VALKEY=1`. Two tasks count the failed logins of a client separately unless `VALKEY=1` shares the counters.
-* **A new release**: unpack its kit, run `./rusty-swarm migrate` then `deploy` with the same `swarm.env` and `STATE_DIR`. The migration runs first, on the new image; take a backup before (`operations.md`:
-  a migration is forward only, the way back is a restore).
+* **A new release**: unpack its kit and run `./rusty-swarm upgrade` with the same `swarm.env` and `STATE_DIR`: a backup, the secrets, database roles and configs, the migration (on the new image, before any service
+  moves), then the rolling update. A migration is forward only: the way back is a restore.
 
 ## Limits of the services
 

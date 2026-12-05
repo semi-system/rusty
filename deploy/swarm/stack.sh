@@ -553,6 +553,7 @@ y_service_common() { # NAME IMAGE [READ-ONLY: true (default) or false, for an im
     read_only: %s
     cap_drop: [ALL]
     stop_grace_period: 45s
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "5" } }
     volumes:
       - type: tmpfs
         target: /tmp

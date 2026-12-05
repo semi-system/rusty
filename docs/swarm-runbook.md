@@ -26,7 +26,7 @@ tar xzf rusty-deploy-<release>.tar.gz && cd rusty-deploy-<release>
 
 ## Rollback
 
-* **A release that applied no migration** (the same `applied N` for both): set the old `IMAGE_TAG` and run `deploy`.
+* **A release that applied no migration** (the same `applied N` for both): run `deploy` from the old kit (a kit pins its images, so changing `IMAGE_TAG` rolls nothing back).
 * **A release that applied a migration**: the old images refuse a newer schema (the migration job says so and the services do not start; the database is untouched). Go forward again, or restore the backup the
   upgrade took first (`backup.md`, "The swarm"): `restore FILE` (it stops the services itself; do **not** remove the stack, the database is in it), then, **from the old kit**, `migrate` and `deploy`. Mail accepted after that backup is lost by this path: stop
   `smtp-in` first (`docker service scale rusty_smtp-in=0`; senders retry for days) and take a second backup of the new state before restoring.
