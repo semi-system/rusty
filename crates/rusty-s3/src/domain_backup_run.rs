@@ -392,19 +392,17 @@ impl DomainBackupService {
             Err(_) => return fail("failed"),
         };
         let stamp = stamp_of(started);
-        let last = std::sync::Mutex::new(std::time::Instant::now());
+        // The lease is renewed on a clock of its own: one large mailbox may take longer than the lease.
         let repo = self.repo.clone();
-        let renew = move || {
-            let mut l = last.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if l.elapsed() >= RENEW_EVERY {
-                *l = std::time::Instant::now();
-                let repo = repo.clone();
-                tokio::spawn(async move {
-                    let _ = repo.renew_run(domain, Self::now()).await;
-                });
+        let ticker = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(RENEW_EVERY).await;
+                let _ = repo.renew_run(domain, Self::now()).await;
             }
-        };
-        match backup_domain(ctx, &client, domain, &stamp, started, Self::now, renew).await {
+        });
+        let done = backup_domain(ctx, &client, domain, &stamp, started, Self::now, || {}).await;
+        ticker.abort();
+        match done {
             Ok(sum) => {
                 // Only after a whole run: the copies beyond `keep` go (a run that skipped mail may not push out the copies that still have it). A failure to remove is not a failed backup.
                 if let Err(e) = retain(&client, if sum.skipped > 0 { usize::MAX } else { usize::try_from(b.keep).unwrap_or(2) }).await {

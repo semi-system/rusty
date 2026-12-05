@@ -205,13 +205,21 @@ fn lines_of_event_have(lines: &[Logical], name: &str) -> bool {
 fn add_dtend(text: &str, change: &Change) -> String {
     let Some((_, end, all_day)) = change.time else { return text.to_owned() };
     let mut out = String::with_capacity(text.len() + 32);
-    let mut done = false;
+    let (mut in_event, mut after_start, mut done) = (false, false, false);
     for physical in text.split_inclusive('\n') {
-        out.push_str(physical);
-        if !done && physical.to_ascii_uppercase().starts_with("DTSTART") {
+        // After the whole DTSTART line of the event (with its folded rest); a time zone block has a DTSTART of its own.
+        if after_start && !physical.starts_with([' ', '\t']) {
             out.push_str(&time_line("DTEND", end, all_day));
             out.push_str("\r\n");
-            done = true;
+            (after_start, done) = (false, true);
+        }
+        out.push_str(physical);
+        let up = physical.to_ascii_uppercase();
+        if up.starts_with("BEGIN:VEVENT") {
+            in_event = true;
+        }
+        if in_event && !done && up.starts_with("DTSTART") {
+            after_start = true;
         }
     }
     out

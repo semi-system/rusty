@@ -823,7 +823,10 @@ impl Dav {
                 let text = h.text();
                 let known = matches!(paths::parse(text.trim()), Some(Resource::Object(_, _, _, ref on)) if seen.contains(&on.as_str()));
                 if !known {
-                    out.push_str(&format!("<D:response>{}<D:status>HTTP/1.1 404 Not Found</D:status></D:response>", href(text.trim())));
+                    // One that is there and did not fit is "ask again", never "gone": a client deletes its copy of what is gone.
+                    let there = matches!(paths::parse(text.trim()), Some(Resource::Object(_, _, _, ref on)) if list.iter().any(|o| o.name == *on));
+                    let status = if there { "507 Insufficient Storage" } else { "404 Not Found" };
+                    out.push_str(&format!("<D:response>{}<D:status>HTTP/1.1 {status}</D:status></D:response>", href(text.trim())));
                 }
             }
         }
@@ -854,11 +857,9 @@ impl Dav {
         };
         let mut out = String::new();
         for o in &objects {
-            if out.len() > MAX_RESPONSE_BYTES {
-                out.push_str(&truncated(&collection_href(kind, &who.address, &c.name)));
-                break;
-            }
-            out.push_str(&self.response(who, &object_href(kind, &who.address, &c.name, &o.name), &Target::Object(kind, o), wanted, true));
+            // Past the size, an object is still named (with its tag, without its data): the token moves past it, so leaving it out would lose it for good.
+            let with_data = out.len() <= MAX_RESPONSE_BYTES;
+            out.push_str(&self.response(who, &object_href(kind, &who.address, &c.name, &o.name), &Target::Object(kind, o), wanted, with_data));
         }
         for d in &changes.deleted {
             out.push_str(&format!("<D:response>{}<D:status>HTTP/1.1 404 Not Found</D:status></D:response>", href(&object_href(kind, &who.address, &c.name, d))));

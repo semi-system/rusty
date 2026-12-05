@@ -50,3 +50,11 @@ describe('answering and forwarding', () => {
     expect(forwardStart({ ...m, attachments: [{ name: 'a.pdf', content_type: 'application/pdf', size: 1 }] }, '').files).toMatchObject([{ name: 'a.pdf', ref: { message: 2, part: 0 } }]);
   });
 });
+
+describe('Reply-To', () => {
+  it('an answer goes where the message asks, and a piece without an address is not a recipient', () => {
+    const m = { from: 'Doe, John <j@x.test>', to: 'me@x.test', cc: '', subject: 's', text: 't', message_id: '<1@x>', has_html: false, attachments: [] } as never;
+    expect(replyStart(m, 'me@x.test', '', false).to).toBe('j@x.test');
+    expect(replyStart({ ...(m as object), reply_to: 'list@x.test' } as never, 'me@x.test', '', false).to).toBe('list@x.test');
+  });
+});

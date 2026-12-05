@@ -61,6 +61,9 @@ export interface Message {
   bcc: string;
   subject: string;
   message_id: string;
+  reply_to?: string;
+  /** Of a draft: what it answers. */
+  in_reply_to?: string;
   text: string;
   text_truncated: boolean;
   html_only: boolean;

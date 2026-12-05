@@ -27,8 +27,11 @@ export function replyStart(m: Message, me: string, signature: string, all: boole
       seen.add(k);
       return true;
     });
-  const to = once(sentByMe ? addressesOf(m.to) : sender);
-  const others = (list: string) => once(addressesOf(list).filter((a) => !mine(a)));
+  // A decoded name with a comma ("Doe, John <j@x>") splits into a piece with no address: dropped.
+  const real = (list: string[]) => list.filter((a) => a.includes('@'));
+  const replyTo = real(addressesOf(m.reply_to ?? ''));
+  const to = once(real(sentByMe ? addressesOf(m.to) : replyTo.length > 0 ? replyTo : sender));
+  const others = (list: string) => once(real(addressesOf(list)).filter((a) => !mine(a)));
   const cc = all ? [...(sentByMe ? [] : others(m.to)), ...others(m.cc)] : [];
   return {
     to: to.join(', '),

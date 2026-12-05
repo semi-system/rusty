@@ -263,7 +263,7 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
   const edit = () => {
     const m = opened();
     if (m === null) return;
-    setComposing({ to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, text: m.text, draftId: m.id, files: filesOf(m.id, m.attachments), ...(m.has_html ? { htmlUrl: props.api.htmlUrl(m.id) } : {}) });
+    setComposing({ to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, text: m.text, draftId: m.id, ...(m.in_reply_to ? { inReplyTo: m.in_reply_to } : {}), files: filesOf(m.id, m.attachments), ...(m.has_html ? { htmlUrl: props.api.htmlUrl(m.id) } : {}) });
   };
   const inDrafts = () => (folders() ?? []).some((f) => f.role === 'drafts' && f.id === opened()?.folder);
   const trash = () => (folders() ?? []).find((f) => f.role === 'trash');
