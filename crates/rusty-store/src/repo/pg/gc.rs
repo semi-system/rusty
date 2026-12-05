@@ -322,6 +322,18 @@ const RETENTION_DUE: &str = concat!(
 impl PgRepo {
     /// The messages that a retention rule has made due: (mailbox, id), in order, at most `limit`.
     async fn retention_due(&self, now: i64, limit: i64) -> Result<Vec<(i64, i64)>> {
+        // With no rule anywhere there is nothing to look for, and the look below reads every message to find that out.
+        let any: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM plans WHERE config ?| ARRAY['retention_days', 'spam_retention_days'] \
+             UNION ALL SELECT 1 FROM domains WHERE config ?| ARRAY['retention_days', 'spam_retention_days'] \
+             UNION ALL SELECT 1 FROM accounts WHERE config ?| ARRAY['retention_days', 'spam_retention_days'])",
+        )
+        .fetch_one(self.store.pool())
+        .await
+        .map_err(map_db_error)?;
+        if !any {
+            return Ok(Vec::new());
+        }
         sqlx::query_as::<_, (i64, i64)>(crate::repo::pg_lit(RETENTION_DUE))
             .bind(now)
             .bind(limit)

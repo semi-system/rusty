@@ -131,6 +131,7 @@ BEGIN
 
   -- rusty_imap: mailbox access. Checks a password, reads and changes the messages of a mailbox.
   IF to_regrole('rusty_imap') IS NOT NULL THEN
+    GRANT SELECT, INSERT ON system_events TO rusty_imap;   -- a store that fails the webmail is noted for the Errors page
     GRANT SELECT ON accounts, domains, aliases, domain_aliases, lists, list_members, plans, address_owners, mailboxes, folders, deliveries, blob_stores, blob_backends, sealed_secrets TO rusty_imap;
     GRANT UPDATE (last_login_at) ON accounts TO rusty_imap;   -- the time of the last sign-in (DirectoryRepo::record_login)
     GRANT SELECT ON app_passwords TO rusty_imap;   -- a login may be with an app password (docs/design-app-passwords.md)

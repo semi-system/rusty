@@ -35,6 +35,8 @@ pub struct Limits {
     pub idle_per_account: usize,
     /// How often an idling session looks at the change log, for writers the hub does not see.
     pub idle_poll: Duration,
+    /// How often a signed-in session looks at its account again.
+    pub recheck: Duration,
     /// Total lifetime of a connection that has not logged in (idle resets do not extend it).
     pub unauth_total: Duration,
     /// Commands an unauthenticated connection may send.
@@ -51,6 +53,7 @@ impl Default for Limits {
             search_scan_bytes: 512 * 1024 * 1024,
             idle_per_account: 20,
             idle_poll: Duration::from_secs(30),
+            recheck: Duration::from_secs(300),
             unauth_total: Duration::from_secs(300),
             unauth_commands: 100,
         }
@@ -117,6 +120,10 @@ impl Done {
 
 pub(crate) struct User {
     pub mailbox: Mailbox,
+    account: rusty_core::AccountId,
+    /// When the password in use at sign-in had been set; another value later means it was changed.
+    password_set_at: Option<i64>,
+    checked: std::time::Instant,
 }
 
 struct PendingAuth {
@@ -255,8 +262,23 @@ impl Session {
         }
     }
 
+    /// A session lives long: now and then the account is looked at again. Closed, or its password changed since the sign-in: BYE. A look that fails is tried again later.
+    async fn still_wanted(&mut self, out: &mut Out<'_>) -> Result<(), Closed> {
+        let every = self.limits.recheck;
+        let Some(user) = self.user.as_mut().filter(|u| u.checked.elapsed() >= every) else { return Ok(()) };
+        let (Ok(status), Ok(set_at)) = (self.ctx.directory.account_status(user.account).await, self.ctx.directory.password_changed_at(user.account).await) else { return Ok(()) };
+        user.checked = std::time::Instant::now();
+        if status.is_some_and(|s| s.as_str() == "active") && set_at == user.password_set_at {
+            return Ok(());
+        }
+        out.untagged("BYE The account was closed or its password changed");
+        out.flush().await?;
+        Err(Closed)
+    }
+
     /// Send what changed (a hub wake-up or the periodic change-log poll).
     pub async fn idle_poll(&mut self, out: &mut Out<'_>) -> Result<(), Closed> {
+        self.still_wanted(out).await?;
         self.send_updates(out, true).await?;
         out.flush().await
     }
@@ -404,6 +426,7 @@ impl Session {
 
     async fn dispatch(&mut self, tag: &str, body: Body, out: &mut Out<'_>) -> Result<Done, Closed> {
         use Body as C;
+        self.still_wanted(out).await?;
         let authed = self.user.is_some();
         let selected = self.sel.is_some();
         // Commands that are valid in any state.
@@ -548,7 +571,11 @@ impl Session {
             self.ctx.rate.record_success(ip, k).await;
         }
         self.ctx.events.emit(ServiceEvent::AuthResult { service: "imap", peer: self.peer.addr, ok: true });
-        self.user = Some(User { mailbox });
+        let password_set_at = match self.ctx.directory.password_changed_at(account).await {
+            Ok(v) => v,
+            Err(e) => return Err(Done::store(Op::Mailbox, &e)),
+        };
+        self.user = Some(User { mailbox, account, password_set_at, checked: std::time::Instant::now() });
         Ok(())
     }
 

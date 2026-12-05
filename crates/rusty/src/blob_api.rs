@@ -7,7 +7,7 @@ use std::sync::Arc;
 use rusty_core::{BlobHash, Error, Result};
 use rusty_http::{handler, Method, Request, Response, Router};
 use rusty_store::repo::{StoreId, PLATFORM_STORE};
-use rusty_store::BlobRouter;
+use rusty_store::{BlobRouter, QueueRepo};
 
 /// The token of `file`: 32 to 200 letters and digits.
 pub(crate) fn token(file: &std::path::Path) -> Result<String> {
@@ -44,6 +44,19 @@ fn store_of(req: &Request) -> Option<StoreId> {
 struct Api {
     stores: Arc<dyn BlobRouter>,
     token: String,
+    /// Where a failure is noted for the Errors page of the admin web.
+    events: Option<Arc<dyn QueueRepo>>,
+}
+
+impl Api {
+    async fn answer_failure(&self, e: &Error) -> Response {
+        if let (Some(events), false) = (&self.events, matches!(e, Error::NotFound(_) | Error::Quota(_))) {
+            if let Err(e) = events.note_system_event(None, "blob-api", &e.to_string()).await {
+                tracing::warn!(error = %e, "the failure could not be noted");
+            }
+        }
+        failed(e)
+    }
 }
 
 async fn get(api: &Api, req: Request) -> Response {
@@ -57,7 +70,7 @@ async fn get(api: &Api, req: Request) -> Response {
     };
     match got {
         Ok(bytes) => Response::new(200).with_header("content-type", "application/octet-stream").with_body(bytes),
-        Err(e) => failed(&e),
+        Err(e) => api.answer_failure(&e).await,
     }
 }
 
@@ -72,15 +85,15 @@ async fn put(api: &Api, req: Request) -> Response {
     };
     match put {
         Ok(hash) => Response::new(200).with_header("content-type", "text/plain").with_body(hash.as_str().as_bytes().to_vec()),
-        Err(e) => failed(&e),
+        Err(e) => api.answer_failure(&e).await,
     }
 }
 
 /// How many bodies are taken at once.
 const PUTS_AT_ONCE: usize = 4;
 
-pub(crate) fn routes(stores: Arc<dyn BlobRouter>, token: String, max_bytes: usize) -> Router {
-    let api = Arc::new(Api { stores, token });
+pub(crate) fn routes(stores: Arc<dyn BlobRouter>, token: String, max_bytes: usize, events: Option<Arc<dyn QueueRepo>>) -> Router {
+    let api = Arc::new(Api { stores, token, events });
     let a = api.clone();
     let b = api;
     Router::new()
@@ -149,7 +162,7 @@ mod tests {
         let stores: Arc<dyn BlobRouter> = Arc::new(Two(Arc::new(FsBlobStore::open(&root).await.unwrap())));
         let secret = "a1".repeat(24);
         let file = token_file(tmp.path(), "token", &secret);
-        let handler = Arc::new(rusty_http::HttpHandler::new(routes(stores, token(&file).unwrap(), 4 << 20), rusty_http::HttpConfig::default()));
+        let handler = Arc::new(rusty_http::HttpHandler::new(routes(stores, token(&file).unwrap(), 4 << 20, None), rusty_http::HttpConfig::default()));
         let bound = BoundListener::bind(ListenerSpec { name: "blob-api", addr: "127.0.0.1:0".parse().unwrap(), max_connections: 8, max_per_ip: 8 }).await.unwrap();
         let address = bound.local_addr().to_string();
         let stop = CancellationToken::new();
