@@ -143,7 +143,10 @@ impl WebmailAuth {
     /// not answer, treated as not signed in.
     pub async fn session(&self, session_id: &str) -> Result<Option<Session>> {
         let Some(session) = self.sessions.get(session_id).await? else { return Ok(None) };
-        if matches!(self.directory.account_status(session.account_id()).await?, Some(AccountStatus::Active)) {
+        // A password set after the sign-in (by whoever: the admin web, rustyctl) ends the session.
+        let changed = self.directory.password_changed_at(session.account_id()).await?;
+        let stale = changed.is_some_and(|at| i64::try_from(session.created).is_ok_and(|created| created < at));
+        if !stale && matches!(self.directory.account_status(session.account_id()).await?, Some(AccountStatus::Active)) {
             Ok(Some(session))
         } else {
             self.sessions.destroy(session_id).await?;

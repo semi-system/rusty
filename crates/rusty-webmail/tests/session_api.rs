@@ -228,3 +228,19 @@ async fn the_mail_host_of_a_domain_is_an_origin_of_its_own_and_no_other_name_is(
     assert_eq!(from("http://mail.one.test", "mail.one.test").await, 403);
     stop.cancel();
 }
+
+#[tokio::test]
+async fn a_new_password_ends_the_sessions_made_before_it() {
+    let (_store, _db, r, stop, dir, _tmp) = running().await;
+    let d = dir.create_domain("one.test").await.unwrap();
+    let alice = dir.create_account("alice", d, Some("correct-horse-battery-1"), None).await.unwrap();
+    let cookie = cookie_of(&sign_in(r.addr, "alice@one.test", "correct-horse-battery-1").await);
+    assert_eq!(call(r.addr, "GET", "/api/v1/me", &[("Cookie", &cookie)], None).await.status, 200);
+    // The times are whole seconds.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    dir.set_password(alice, "another-long-password-2").await.unwrap();
+    assert_eq!(call(r.addr, "GET", "/api/v1/me", &[("Cookie", &cookie)], None).await.status, 401);
+    let fresh = cookie_of(&sign_in(r.addr, "alice@one.test", "another-long-password-2").await);
+    assert_eq!(call(r.addr, "GET", "/api/v1/me", &[("Cookie", &fresh)], None).await.status, 200);
+    stop.cancel();
+}

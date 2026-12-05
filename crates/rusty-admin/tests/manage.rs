@@ -313,3 +313,26 @@ async fn a_locked_account_cannot_sign_in_but_stays_an_account_and_cannot_lock_it
     r.now.advance(Duration::from_secs(5));
     assert_eq!(Client::sign_in(r.addr, "boss@home.test").await.get("/api/v1/session").await.status, 200);
 }
+
+#[tokio::test]
+async fn a_domain_or_helpdesk_administrator_cannot_take_over_an_administrator_above_them() {
+    let r = rig().await;
+    make_admin(&r, "root@one.test", false).await;
+    make_admin(&r, "boss@one.test", true).await;
+    make_admin(&r, "help@one.test", true).await;
+    let one = r.dir.find_domain("one.test").await.unwrap().unwrap().id;
+    let help = r.dir.find_account("help@one.test").await.unwrap().unwrap().id;
+    r.admins.revoke(help).await.unwrap();
+    let root = Client::sign_in(r.addr, "root@one.test").await;
+    assert_eq!(root.post("/api/v1/admins", json!({ "address": "help@one.test", "domain": "one.test", "role": "helpdesk" })).await.status, 201);
+    r.dir.create_account("user", one, Some(PW), None).await.unwrap();
+    let pw = json!({ "password": "a-brand-new-pw-1" });
+    let boss = Client::sign_in(r.addr, "boss@one.test").await;
+    let help = Client::sign_in(r.addr, "help@one.test").await;
+    for (who, target) in [(&boss, "root@one.test"), (&help, "root@one.test"), (&help, "boss@one.test")] {
+        assert_eq!(who.post(&format!("/api/v1/accounts/{target}/password"), pw.clone()).await.status, 403, "{target}");
+        assert_eq!(who.post_empty(&format!("/api/v1/accounts/{target}/lock")).await.status, 403, "{target}");
+    }
+    assert_eq!(help.post("/api/v1/accounts/user@one.test/password", pw.clone()).await.status, 200);
+    assert_eq!(boss.post("/api/v1/accounts/help@one.test/password", pw).await.status, 200);
+}

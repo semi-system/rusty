@@ -269,6 +269,8 @@ pub trait DirectoryRepo: Send + Sync {
     async fn set_status(&self, account: AccountId, status: AccountStatus) -> Result<()>;
     /// `None`: no such account.
     async fn account_auth(&self, account: AccountId) -> Result<Option<AuthRow>>;
+    /// When the password was last set (unix seconds); `None` for no such account or one never changed.
+    async fn password_changed_at(&self, account: AccountId) -> Result<Option<i64>>;
     /// The EFFECTIVE status of many accounts in one statement (an account of a disabled domain is
     /// `Disabled`). Ids that do not exist are absent from the answer. At most [`MAX_STATUS_IDS`] ids
     /// per call (`Invalid` otherwise).
@@ -337,7 +339,8 @@ pub(crate) mod sql {
         (local_part, domain_id, plan_id, password_hash, status, created_at) \
         VALUES ($1, $2, $3, $4, 'active', {NOW}) RETURNING id";
     pub const MAILBOX_FOR_ACCOUNT: &str = "SELECT id FROM mailboxes WHERE account_id = $1";
-    pub const UPDATE_PASSWORD: &str = "UPDATE accounts SET password_hash = $1 WHERE id = $2";
+    pub const UPDATE_PASSWORD: &str = "UPDATE accounts SET password_hash = $1, password_changed_at = rs_now() WHERE id = $2";
+    pub const PASSWORD_CHANGED_AT: &str = "SELECT password_changed_at FROM accounts WHERE id = $1";
     pub const UPDATE_STATUS: &str = "UPDATE accounts SET status = $1, 
         closed_at = CASE WHEN $1 = 'disabled' THEN COALESCE(closed_at, rs_now()) ELSE NULL END WHERE id = $2";
     /// An administrator's "delete now": a closed account is due for removal at once (0 is older than any retention).

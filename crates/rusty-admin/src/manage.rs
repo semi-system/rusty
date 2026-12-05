@@ -225,7 +225,17 @@ pub(crate) async fn scoped_account(app: &AdminApp, p: &Principal, address: &str)
     let Ok((_, domain)) = parse_address(address) else { return Err(err(404, "not_found")) };
     let dom = scoped_domain(app, p, &domain).await?;
     match app.directory.find_account(address).await {
-        Ok(Some(a)) if a.domain == dom.id => Ok((a, dom)),
+        Ok(Some(a)) if a.domain == dom.id => {
+            // Another administrator's account: out of reach of a domain administrator when it is a platform one, and of a helpdesk whatever it is.
+            if !p.scope.is_platform() && a.id != p.account {
+                match app.admins.get(a.id).await {
+                    Ok(Some(g)) if p.helpdesk || g.domain.is_none() => return Err(err(403, "forbidden")),
+                    Ok(_) => {}
+                    Err(e) => return Err(fail(&e)),
+                }
+            }
+            Ok((a, dom))
+        }
         Ok(_) => Err(err(404, "not_found")),
         Err(e) => Err(fail(&e)),
     }

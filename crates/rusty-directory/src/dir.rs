@@ -349,6 +349,10 @@ impl Directory {
 
     /// The effective status of many accounts in ONE statement (an account of a disabled domain is
     /// `Disabled`); ids that do not exist are absent.
+    pub async fn password_changed_at(&self, account: AccountId) -> Result<Option<i64>> {
+        self.repo.password_changed_at(account).await
+    }
+
     pub async fn account_statuses(&self, ids: &[AccountId]) -> Result<std::collections::HashMap<AccountId, AccountStatus>> {
         Ok(self.repo.account_statuses(ids).await?.into_iter().collect())
     }
