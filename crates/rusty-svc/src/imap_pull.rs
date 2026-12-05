@@ -165,7 +165,8 @@ pub fn system_tls() -> Result<Arc<rustls::ClientConfig>, PullError> {
 async fn within<T>(f: impl std::future::Future<Output = std::io::Result<T>>) -> Result<T, PullError> {
     match tokio::time::timeout(READ_LIMIT, f).await {
         Ok(Ok(v)) => Ok(v),
-        Ok(Err(_)) => Err(PullError::Protocol),
+        // The connection broke: the end of the move, not a message to skip.
+        Ok(Err(_)) => Err(PullError::Connect),
         Err(_) => Err(PullError::Timeout),
     }
 }
@@ -222,7 +223,11 @@ impl Session {
         loop {
             let mut raw = Vec::new();
             let n = within(async { (&mut self.io).take(MAX_LINE as u64 + 1).read_until(b'\n', &mut raw).await }).await?;
-            if n == 0 || raw.len() > MAX_LINE || raw.last() != Some(&b'\n') {
+            // An end of file before the line ended is a broken connection.
+            if n == 0 || (raw.len() <= MAX_LINE && raw.last() != Some(&b'\n')) {
+                return Err(PullError::Connect);
+            }
+            if raw.len() > MAX_LINE {
                 return Err(PullError::Protocol);
             }
             while matches!(raw.last(), Some(b'\n' | b'\r')) {

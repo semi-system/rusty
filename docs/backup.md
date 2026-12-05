@@ -70,9 +70,9 @@ database) and are fixed. Repeat the drill after any change to the stack, on a co
 **The way back** (a new Manager, or after a loss): the same `swarm.env` and `STATE_DIR` (the keys!), the kit of the release, then
 
 ```sh
-./rusty-swarm prepare secrets && ./rusty-swarm prepare configs
-./rusty-swarm restore STATE_DIR/backups/<time>/rusty.dump      # the services stopped (docker stack rm rusty) while it runs
-./rusty-swarm prepare db && ./rusty-swarm migrate && ./rusty-swarm deploy
+./rusty-swarm init                                              # on a new machine; skip on the one that runs
+./rusty-swarm restore STATE_DIR/backups/<time>/rusty.dump      # stops the services itself; then migrate and deploy (never `docker stack rm`: the database goes with it)
+./rusty-swarm migrate && ./rusty-swarm deploy
 # the mail: unpack blobs.tar.gz into the RustFS volume (or restore your bucket), then
 ./rusty-swarm verify
 ```

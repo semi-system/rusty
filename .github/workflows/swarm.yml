@@ -96,6 +96,15 @@ jobs:
           bash deploy/swarm/rusty-swarm --env "$RUNNER_TEMP/swarm.env" upgrade
           bash deploy/swarm/rusty-swarm --env "$RUNNER_TEMP/swarm.env" verify
           ls -l "$RUNNER_TEMP"/state/backups/*/rusty.dump
+      - name: restore the dump the upgrade took, then migrate and deploy on it
+        run: |
+          set -euo pipefail
+          sw() { bash deploy/swarm/rusty-swarm --env "$RUNNER_TEMP/swarm.env" "$@"; }
+          dumps=("$RUNNER_TEMP"/state/backups/*/rusty.dump)
+          sw restore "${dumps[-1]}"
+          sw migrate
+          sw deploy
+          sw verify
       - name: What ran (on failure)
         if: failure()
         run: |

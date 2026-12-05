@@ -74,10 +74,7 @@ fn manifest(stamp: &str, started: i64, finished: i64, files: &[File], s: &Summar
     .to_string()
 }
 
-/// A local part is a file name: only what cannot make a path.
-fn file_name(local: &str) -> String {
-    local.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+') { c } else { '_' }).collect()
-}
+use rusty_core::mbox_names::backup_file_name as file_name;
 
 /// The lines of a calendar object that go into a combined calendar: its components, without the wrapper (`BEGIN:VCALENDAR`, `END:VCALENDAR`, `VERSION`, `PRODID`, `CALSCALE`, `METHOD`), and a `VTIMEZONE` only the first time its `TZID` is met.
 pub fn calendar_inner(body: &str, zones: &mut std::collections::BTreeSet<String>) -> String {
@@ -203,13 +200,14 @@ async fn account_mail(ctx: &Context, client: &S3Client, stamp: &str, account: Ac
             let Some(last) = page.last() else { break };
             after = last.uid;
             for m in &page {
-                // A message that cannot be read (its body is gone) is counted and skipped: it is not a reason to lose the rest.
+                // A message whose body is gone is counted and skipped: it is not a reason to lose the rest. Any other failure fails the backup: a store that is down must not look like a good copy.
                 match mb.get_raw(m.id).await {
                     Ok(raw) => {
                         mbox::write_message_in(&mut buf, m.internal_date, m.flags, Some(&f.name), &raw);
                         sum.messages += 1;
                     }
-                    Err(_) => sum.skipped += 1,
+                    Err(rusty_core::Error::NotFound(_)) => sum.skipped += 1,
+                    Err(_) => return Err("failed"),
                 }
                 if buf.len() >= FLUSH {
                     if let Err(e) = up.write(&buf).await {
@@ -408,8 +406,8 @@ impl DomainBackupService {
         };
         match backup_domain(ctx, &client, domain, &stamp, started, Self::now, renew).await {
             Ok(sum) => {
-                // Only after a good run: the copies beyond `keep` go. A failure to remove is not a failed backup.
-                if let Err(e) = retain(&client, usize::try_from(b.keep).unwrap_or(2)).await {
+                // Only after a whole run: the copies beyond `keep` go (a run that skipped mail may not push out the copies that still have it). A failure to remove is not a failed backup.
+                if let Err(e) = retain(&client, if sum.skipped > 0 { usize::MAX } else { usize::try_from(b.keep).unwrap_or(2) }).await {
                     tracing::warn!(error = e.name(), "the old copies of a domain backup could not be removed");
                 }
                 RunResult { ok: true, word: String::new(), accounts: sum.accounts, messages: sum.messages, bytes: sum.bytes }
@@ -472,7 +470,7 @@ mod tests {
 
     #[test]
     fn a_name_cannot_make_a_path() {
-        assert_eq!(file_name("a/../b c"), "a_.._b_c");
+        assert_eq!(file_name("a/../b c"), "a~2f..~2fb~20c");
         assert!(is_stamp("20261203T030000Z") && !is_stamp("20261203T030000") && !is_stamp("notes.txt"));
     }
 }
