@@ -69,11 +69,11 @@ pub(crate) mod sql {
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, rs_now(), rs_now() + 86400) RETURNING id";
     pub const GET: &str = "SELECT id, requested_by, domain, account, from_text, to_text, subject_text, since, until, state, found, more_matched, results, error, created_at, finished_at \
         FROM message_searches WHERE id = $1";
-    pub const CLAIM: &str = "UPDATE message_searches SET state = 'running' WHERE id = (SELECT id FROM message_searches WHERE state = 'queued' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) \
+    pub const CLAIM: &str = "UPDATE message_searches SET state = 'running', claimed_at = rs_now() WHERE id = (SELECT id FROM message_searches WHERE state = 'queued' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) \
         RETURNING id, requested_by, domain, account, from_text, to_text, subject_text, since, until, state, found, more_matched, results, error, created_at, finished_at";
     pub const FINISH: &str = "UPDATE message_searches SET state = $2, found = $3, more_matched = $4, results = $5, error = $6, finished_at = rs_now() WHERE id = $1 AND state = 'running'";
     pub const PURGE: &str = "DELETE FROM message_searches WHERE id IN (SELECT id FROM message_searches WHERE expires_at < rs_now() ORDER BY id LIMIT $1)";
-    pub const FAIL_STUCK: &str = "UPDATE message_searches SET state = 'failed', error = 'failed', finished_at = rs_now() WHERE state = 'running' AND created_at < rs_now() - $1";
+    pub const FAIL_STUCK: &str = "UPDATE message_searches SET state = 'failed', error = 'failed', finished_at = rs_now() WHERE state = 'running' AND COALESCE(claimed_at, created_at) < rs_now() - $1";
     /// ($1 domain, $2 account address, $3 from, $4 to, $5 subject, $6 since, $7 until, $8 limit.) The texts arrive with `%`, `_` and the escape character already escaped by the caller.
     pub const RUN: &str = "SELECT a.local_part || '@' || d.name, f.name, m.internal_date, m.from_addr, m.subject, m.size \
         FROM messages m \

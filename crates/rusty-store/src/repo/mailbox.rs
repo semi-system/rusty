@@ -311,8 +311,10 @@ pub trait MailboxRepo: Send + Sync {
     /// duplicates (the facade dedups). Ids that are not live messages of this mailbox are
     /// `missing`; an unknown destination is `NotFound`. Blob rows are locked in ascending hash
     /// order before the refcount trigger fires.
+    /// With `quota_bytes`, a copy that would pass it is refused whole (`Quota`), like a delivery.
     async fn copy_many(
         &self,
+        quota_bytes: Option<i64>,
         mb: MailboxId,
         ids: &[i64],
         to: FolderId,

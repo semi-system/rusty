@@ -77,7 +77,7 @@ pub async fn start(cfg: &StartupConfig, store: &Store, shutdown: CancellationTok
         None => Arc::new(AuthThrottle::from_limits(&cfg.limits)),
     };
     let authenticator = Arc::new(LocalAuthenticator::new(directory.clone()).await?.with_app_passwords(repos.app_passwords.clone()));
-    let auth = DavAuth::new(authenticator, directory, throttle);
+    let auth = DavAuth::new(authenticator, directory, throttle).with_plans(repos.plans.clone());
     let app = Arc::new(DavApp { dav: Dav::new(repos.dav.clone()), auth });
 
     // The heartbeat of the service itself, for the Monitor page of the admin web.

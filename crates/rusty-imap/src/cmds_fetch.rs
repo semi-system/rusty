@@ -157,7 +157,10 @@ impl Session {
             }
         }
         if gone {
+            // BYE ends the session: the connection is closed, not left open behind it.
             self.sel = None;
+            out.flush().await?;
+            return Err(Closed);
         }
         out.flush_if_big().await
     }

@@ -696,7 +696,7 @@ impl Mailbox {
     /// missing. One transaction, all or nothing.
     pub async fn copy_many(&self, ids: &[MessageId], to: FolderId) -> Result<CopyBatch> {
         let ids = batch_ids(ids)?;
-        Ok(self.note(self.repo.copy_many(self.id, &ids, to).await?))
+        Ok(self.note(self.repo.copy_many(self.quota_bytes(), self.id, &ids, to).await?))
     }
 
     /// [`Mailbox::move_message`] for many messages: the moved ones get contiguous fresh uids

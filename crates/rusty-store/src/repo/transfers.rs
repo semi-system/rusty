@@ -58,11 +58,11 @@ pub(crate) mod sql {
         INSERT INTO mailbox_transfer_chunks (transfer_id, seq, data) SELECT id, $2, $3 FROM ok";
     pub const CHUNK: &str = "SELECT data FROM mailbox_transfer_chunks WHERE transfer_id = $1 AND seq = $2";
     pub const QUEUE_IMPORT: &str = "UPDATE mailbox_transfers SET state = 'queued' WHERE id = $1 AND kind = 'import' AND state = 'uploading' AND EXISTS (SELECT 1 FROM mailbox_transfer_chunks WHERE transfer_id = $1)";
-    pub const CLAIM: &str = "UPDATE mailbox_transfers SET state = 'running' WHERE id = (SELECT id FROM mailbox_transfers WHERE state = 'queued' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) \
+    pub const CLAIM: &str = "UPDATE mailbox_transfers SET state = 'running', claimed_at = rs_now() WHERE id = (SELECT id FROM mailbox_transfers WHERE state = 'queued' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED) \
         RETURNING id, kind, account_id, requested_by, state, folder, size, messages, skipped, error, created_at, finished_at, expires_at";
     pub const FINISH: &str = "UPDATE mailbox_transfers SET state = $2, size = $3, messages = $4, skipped = $5, error = $6, finished_at = rs_now() WHERE id = $1 AND state = 'running'";
     pub const GET: &str = "SELECT id, kind, account_id, requested_by, state, folder, size, messages, skipped, error, created_at, finished_at, expires_at FROM mailbox_transfers WHERE id = $1";
     pub const LIST: &str = "SELECT id, kind, account_id, requested_by, state, folder, size, messages, skipped, error, created_at, finished_at, expires_at FROM mailbox_transfers WHERE account_id = $1 ORDER BY id DESC LIMIT $2";
     pub const PURGE: &str = "DELETE FROM mailbox_transfers WHERE id IN (SELECT id FROM mailbox_transfers WHERE expires_at < rs_now() ORDER BY id LIMIT $1)";
-    pub const FAIL_STUCK: &str = "UPDATE mailbox_transfers SET state = 'failed', error = 'failed', finished_at = rs_now() WHERE state = 'running' AND created_at < rs_now() - $1";
+    pub const FAIL_STUCK: &str = "UPDATE mailbox_transfers SET state = 'failed', error = 'failed', finished_at = rs_now() WHERE state = 'running' AND COALESCE(claimed_at, created_at) < rs_now() - $1";
 }
