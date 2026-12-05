@@ -303,6 +303,7 @@ macro_rules! effective_days {
 }
 
 /// The messages a retention rule has made due: `spam_retention_days` for the Spam folder, `retention_days` for any folder, from the internal date. ($1 now, $2 limit, $3 the name of the global layer.)
+/// The first condition depends on no row: with no rule anywhere it is decided once and no message is read.
 const RETENTION_DUE: &str = concat!(
     "SELECT m.mailbox_id, m.id FROM messages m \
      JOIN mailboxes mb ON mb.id = m.mailbox_id \
@@ -311,7 +312,10 @@ const RETENTION_DUE: &str = concat!(
      LEFT JOIN plans p ON p.id = a.plan_id \
      LEFT JOIN plans g ON g.name = $3 \
      JOIN folders f ON f.mailbox_id = m.mailbox_id AND f.id = m.folder_id \
-     WHERE m.deleted_at IS NULL AND ( \
+     WHERE EXISTS (SELECT 1 FROM plans WHERE config ?| ARRAY['retention_days', 'spam_retention_days'] \
+         UNION ALL SELECT 1 FROM domains WHERE config ?| ARRAY['retention_days', 'spam_retention_days'] \
+         UNION ALL SELECT 1 FROM accounts WHERE config ?| ARRAY['retention_days', 'spam_retention_days']) \
+       AND m.deleted_at IS NULL AND ( \
        (f.role = 'spam' AND m.internal_date < $1 - 86400 * ",
     effective_days!("spam_retention_days"),
     ") OR m.internal_date < $1 - 86400 * ",

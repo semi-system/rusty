@@ -46,6 +46,7 @@ export const en = {
   'errors.source.sent-copy': 'A copy could not be kept in Sent',
   'errors.source.storage-check': 'The check of a mail store failed',
   'errors.source.relay-check': 'The check of the relay failed',
+  'errors.source.blob-api': 'The webmail could not read or write a mail store',
   'plans.junkScore': 'Spam score for the Spam folder (0 to 100, empty for rspamd\x27s own decision)',
   'plans.rejectScore': 'Spam score to refuse the mail (above the first)',
   'plans.spamDays': 'Empty the Spam folder after this many days (empty: never)',

@@ -1059,7 +1059,7 @@ CONSTRAINT system_events.system_events_domain_id_fkey FOREIGN KEY (domain_id) RE
 CONSTRAINT system_events.system_events_id_not_null NOT NULL id
 CONSTRAINT system_events.system_events_pkey PRIMARY KEY (id)
 CONSTRAINT system_events.system_events_source_not_null NOT NULL source
-CONSTRAINT system_events.system_events_source_valid CHECK (source = ANY (ARRAY['sent-copy'::text, 'storage-check'::text, 'relay-check'::text]))
+CONSTRAINT system_events.system_events_source_valid CHECK (source = ANY (ARRAY['sent-copy'::text, 'storage-check'::text, 'relay-check'::text, 'blob-api'::text]))
 CONSTRAINT totp.totp_account_id_fkey FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
 CONSTRAINT totp.totp_account_id_not_null NOT NULL account_id
 CONSTRAINT totp.totp_created_at_not_null NOT NULL created_at

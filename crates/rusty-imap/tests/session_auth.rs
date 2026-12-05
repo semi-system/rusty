@@ -442,3 +442,21 @@ async fn the_imap_throttle_follows_the_account_not_the_spelling_or_the_alias() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_session_ends_when_its_password_is_changed_or_its_account_closed() {
+    for_each_backend(|b| async move {
+        let alice = b.account("alice@a.test", "pw-alice").await;
+        let ctx = b.ctx().await;
+        let limits = Limits { recheck: std::time::Duration::ZERO, ..Limits::default() };
+        let mut c = Conn::open(handler_with(ctx.clone(), limits), true);
+        c.line().await;
+        c.login("alice@a.test", "pw-alice").await;
+        assert!(c.status("NOOP").await.contains("OK"));
+        ctx.directory.set_password(alice, "pw-alice-2").await.unwrap();
+        c.send("t9 NOOP\r\n").await;
+        assert!(c.line().await.starts_with("* BYE"));
+        assert!(c.closed().await);
+    })
+    .await;
+}

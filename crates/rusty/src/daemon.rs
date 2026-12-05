@@ -300,7 +300,7 @@ async fn build(
         let token = crate::blob_api::token(&api.token_file)?;
         let stores: Arc<dyn rusty_store::BlobRouter> = Arc::new(rusty_store::BlobStores::new(platform.clone(), store.repos().blob_stores.clone(), served_opener.clone()));
         let max = usize::try_from(cfg.max_message_bytes).unwrap_or(usize::MAX);
-        let handler = Arc::new(rusty_http::HttpHandler::new(crate::blob_api::routes(stores, token, max), rusty_http::HttpConfig::default()));
+        let handler = Arc::new(rusty_http::HttpHandler::new(crate::blob_api::routes(stores, token, max, Some(store.repos().queue.clone())), rusty_http::HttpConfig::default()));
         let accept: Arc<dyn Accept> = Arc::new(DirectTcp);
         let accept: Arc<dyn Accept> = if api.allowed_hosts.is_empty() {
             accept
