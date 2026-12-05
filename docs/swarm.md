@@ -87,6 +87,13 @@ replica takes its share and a replica that stops answering is taken out.
 * **A new release**: unpack its kit and run `./rusty-swarm upgrade` with the same `swarm.env` and `STATE_DIR`: a backup, the secrets, database roles and configs, the migration (on the new image, before any service
   moves), then the rolling update. A migration is forward only: the way back is a restore.
 
+## The ports of the swarm itself
+
+Docker listens on 2377/tcp, 7946/tcp+udp and 4789/udp on every interface, on a single node too. Nothing outside needs them there: close them at the provider's firewall (or `iptables -I INPUT -p tcp --dport 2377 -j DROP` and
+the like for the others). With more nodes, open them to those nodes only.
+
+Without `VALKEY=1` the submission service is one task: the sending limit of an account is counted in its memory.
+
 ## Limits of the services
 
 `limits.sh` of the standalone stack divides 80 % of the memory and CPUs of the Ready nodes over the services (the default PostgreSQL and S3 included when they are in the stack) and the result goes into the
