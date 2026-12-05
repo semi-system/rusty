@@ -241,6 +241,9 @@ BEGIN
     GRANT SELECT ON domain_dns_state TO rusty_gc;   -- the periodic DNS check asks which domains are due...
     GRANT UPDATE (created_at) ON domains TO rusty_gc;   -- ...and locks the domain row it queues a check for
     GRANT SELECT, DELETE ON messages, keywords, change_log TO rusty_gc;
+    GRANT UPDATE ON messages, mailboxes TO rusty_gc;   -- a purge locks the mailbox; retention expunges (and notes it in the change log)
+    GRANT INSERT ON change_log TO rusty_gc;
+    GRANT SELECT ON plans TO rusty_gc;   -- retention is a setting of the plan, the domain, the account or the platform
     GRANT DELETE ON accounts TO rusty_gc;   -- the removal of a closed account after its retention (the rows that hang on it go by cascade); locks it first
     GRANT UPDATE (created_at) ON accounts TO rusty_gc;   -- FOR UPDATE
     GRANT SELECT, UPDATE, DELETE ON capabilities TO rusty_gc;
