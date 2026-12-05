@@ -133,6 +133,13 @@ fn parse_rule(value: &str) -> Option<Rule> {
     if (r.freq == "WEEKLY" && !r.by_month_day.is_empty()) || (r.freq == "YEARLY" && !r.by_day.is_empty()) {
         return None;
     }
+    // A value said twice means what it means once; thousands of repeats must not multiply into millions of occurrences.
+    for list in [&mut r.by_month_day, &mut r.by_month] {
+        list.sort_unstable();
+        list.dedup();
+    }
+    r.by_day.sort_unstable();
+    r.by_day.dedup();
     Some(r)
 }
 
