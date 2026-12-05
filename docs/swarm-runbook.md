@@ -24,6 +24,11 @@ tar xzf rusty-deploy-<release>.tar.gz && cd rusty-deploy-<release>
 * A key added to a configuration that an older image refuses (`ADMIN_PROXY`, for one) is switched on **after** the image that knows it is deployed: deploy the new images first, set the switch second.
 * After the upgrade the timer of `backup install-timer` and the kit directory: the timer's unit names the directory of the kit that installed it; `upgrade` points the installed timers at the new kit (and says so if it could not).
 
+## Knowing when something stops
+
+`./rusty-swarm watch install-timer` (done by `init`; on an older installation run it once) looks every six hours for services below their replicas, a disk above `DISK_ALERT`, no backup in 26 hours, missing
+timers and a certificate near its end. Put `ALERT_WEBHOOK` in `swarm.env` to be told; without it, `systemctl --failed` shows the unit.
+
 ## Rollback
 
 * **A release that applied no migration** (the same `applied N` for both): run `deploy` from the old kit (a kit pins its images, so changing `IMAGE_TAG` rolls nothing back).
