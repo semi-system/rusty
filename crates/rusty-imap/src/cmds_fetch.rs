@@ -96,6 +96,10 @@ fn write_section(out: &mut Vec<u8>, s: &Option<Section>) {
     }
 }
 
+/// How many bodies are read at once, and the largest one read ahead (together at most a megabyte held).
+const AHEAD: usize = 8;
+const AHEAD_SIZE: u64 = 128 * 1024;
+
 impl Session {
     pub(crate) fn pick(&self, set: &SeqSet, uid: bool) -> Vec<usize> {
         let Some(sel) = &self.sel else { return Vec::new() };
@@ -217,9 +221,27 @@ impl Session {
                     }
                 }
             }
-            for (idx, entry) in entries {
+            // A first sync asks for the headers of thousands of messages, and every one is a read of the blob store: small ones are read a few at a time.
+            let mut ahead: HashMap<MessageId, Result<bytes::Bytes, Error>> = HashMap::new();
+            for (position, (idx, entry)) in entries.iter().copied().enumerate() {
+                if needs_raw && !ahead.contains_key(&entry.id) && entry.size <= AHEAD_SIZE {
+                    let mut reads = tokio::task::JoinSet::new();
+                    for (_, e) in entries.iter().skip(position).take(AHEAD).take_while(|(_, e)| e.size <= AHEAD_SIZE) {
+                        let (mb, id) = (mb.clone(), e.id);
+                        reads.spawn(async move { (id, mb.get_raw(id).await) });
+                    }
+                    while let Some(read) = reads.join_next().await {
+                        if let Ok((id, r)) = read {
+                            ahead.insert(id, r);
+                        }
+                    }
+                }
                 let raw = if needs_raw {
-                    match mb.get_raw(entry.id).await {
+                    let read = match ahead.remove(&entry.id) {
+                        Some(r) => r,
+                        None => mb.get_raw(entry.id).await,
+                    };
+                    match read {
                         Ok(b) => Some(b),
                         // Expunged by someone else meanwhile: the next sync tells the client.
                         Err(Error::NotFound(_)) => continue,
