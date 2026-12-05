@@ -113,12 +113,28 @@ impl GcService {
             }
             Err(e) => step_failed(&mut s, "read the clock", &e),
         }
-        // The delivery log is kept for 30 days (docs/design-queue.md).
+        // Finished jobs go after a week; kept for ever, their keys would also swallow the same forward asked for again.
+        if let Err(e) = ctx.jobs.purge_finished_default().await {
+            step_failed(&mut s, "purge the finished jobs", &e);
+        }
+        // The delivery log is kept for 30 days (docs/design-queue.md). Batch after batch (at most a million a pass): one an hour would fall behind a busy server.
         match ctx.jobs.now().await {
-            Ok(now) => match ctx.queue.purge_log(now.saturating_sub(LOG_RETENTION_SECS), 5000).await {
-                Ok(n) => s.log_purged = n,
-                Err(e) => step_failed(&mut s, "purge the delivery log", &e),
-            },
+            Ok(now) => {
+                for _ in 0..200 {
+                    match ctx.queue.purge_log(now.saturating_sub(LOG_RETENTION_SECS), 5000).await {
+                        Ok(n) => {
+                            s.log_purged += n;
+                            if n < 5000 {
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            step_failed(&mut s, "purge the delivery log", &e);
+                            break;
+                        }
+                    }
+                }
+            }
             Err(e) => step_failed(&mut s, "read the clock", &e),
         }
         // The audit log of the admin web is kept for 365 days (docs/design-audit.md).
