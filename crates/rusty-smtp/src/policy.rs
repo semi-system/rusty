@@ -117,6 +117,8 @@ pub fn attachment_names(data: &[u8]) -> Vec<String> {
     let mut names = Vec::new();
     let mut in_header = true;
     let mut header_has_disposition = false;
+    // The pieces of a name written in several parameters (RFC 2231: `filename*0=`, `filename*1=`).
+    let mut pieces = String::new();
     for raw in text.split('\n') {
         let line = raw.trim_end_matches('\r');
         if line.is_empty() {
@@ -141,6 +143,20 @@ pub fn attachment_names(data: &[u8]) -> Vec<String> {
             header_has_disposition = false;
         }
         if header_has_disposition {
+            for param in line.split(';') {
+                let Some((k, v)) = param.split_once('=') else { continue };
+                let k = k.trim().to_ascii_lowercase();
+                let k = k.rsplit([':', ' ']).next().unwrap_or_default();
+                if let Some(n) = k.strip_prefix("filename*").or_else(|| k.strip_prefix("name*")) {
+                    let n = n.trim_end_matches('*');
+                    if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) {
+                        if n == "0" && !pieces.is_empty() {
+                            names.push(std::mem::take(&mut pieces));
+                        }
+                        pieces.push_str(v.trim().trim_matches('"'));
+                    }
+                }
+            }
             for key in ["filename*=", "filename=", "name="] {
                 let mut from = 0usize;
                 while let Some(at) = lower.get(from..).and_then(|s| s.find(key)) {
@@ -154,13 +170,17 @@ pub fn attachment_names(data: &[u8]) -> Vec<String> {
                             None => value.split([';', ' ', '\t']).next().unwrap_or_default(),
                         };
                         if !value.is_empty() {
-                            names.push(value.to_owned());
+                            // `=?utf-8?B?...?=` is what the reader is shown decoded.
+                            names.push(rusty_sieve::words::decode(value));
                         }
                     }
                     from = start + key.len();
                 }
             }
         }
+    }
+    if !pieces.is_empty() {
+        names.push(pieces);
     }
     names
 }
@@ -203,6 +223,14 @@ impl InboundFilter for AttachmentPolicy {
 #[cfg(test)]
 mod attachment_tests {
     use super::{attachment_names, blocked_attachment};
+
+    #[test]
+    fn a_name_written_encoded_or_in_pieces_is_read_as_the_reader_shows_it() {
+        for header in ["filename=\"=?utf-8?B?eC5leGU=?=\"", "filename*0=\"x.e\"; filename*1=\"xe\""] {
+            let m = format!("Content-Type: application/octet-stream\r\nContent-Disposition: attachment; {header}\r\n\r\nx\r\n");
+            assert!(blocked_attachment(m.as_bytes(), &["exe".to_owned()]).is_some(), "{header}: {:?}", attachment_names(m.as_bytes()));
+        }
+    }
 
     const MIXED: &str = "From: a@far.example\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nSee the file. name=notafile.exe\r\n--b\r\nContent-Type: application/octet-stream; name=\"Invoice.PDF.exe\"\r\nContent-Disposition: attachment;\r\n filename=\"Invoice.PDF.exe\"\r\n\r\nTVqQAAMAAAAEAAAA\r\n--b\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=report.pdf\r\n\r\nJVBERi0x\r\n--b--\r\n";
 

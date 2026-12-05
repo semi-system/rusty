@@ -106,14 +106,20 @@ fn append_in(message: &[u8], footer: &str, depth: u8) -> Option<Vec<u8>> {
     let split = message.windows(4).position(|w| w == b"\r\n\r\n")?;
     let (head, body) = (message.get(..split + 2)?, message.get(split + 4..)?);
     let head_text = std::str::from_utf8(head).ok()?;
-    let content_type = header_value(head_text, "content-type").unwrap_or_else(|| "text/plain".to_owned()).to_ascii_lowercase();
+    let raw_type = header_value(head_text, "content-type").unwrap_or_else(|| "text/plain".to_owned());
+    let content_type = raw_type.to_ascii_lowercase();
     let encoding = header_value(head_text, "content-transfer-encoding").unwrap_or_else(|| "7bit".to_owned()).to_ascii_lowercase();
     if !matches!(encoding.as_str(), "7bit" | "8bit") {
         return None;
     }
     let media = content_type.split(';').next().unwrap_or_default().trim().to_owned();
+    // A signed or encrypted message is not touched: anything added would break it.
+    if media == "multipart/signed" || media == "multipart/encrypted" {
+        return None;
+    }
     if media.starts_with("multipart/") {
-        return append_multipart(head, body, &content_type, footer, depth);
+        // The value as written: a boundary is compared byte for byte.
+        return append_multipart(head, body, &raw_type, footer, depth);
     }
     // A charset the footer's own characters may not fit in is not guessed at: only ASCII text or UTF-8.
     let charset_ok = !content_type.contains("charset")
@@ -121,7 +127,9 @@ fn append_in(message: &[u8], footer: &str, depth: u8) -> Option<Vec<u8>> {
         || content_type.contains("charset=\"utf-8\"")
         || content_type.contains("charset=us-ascii")
         || content_type.contains("charset=\"us-ascii\"");
-    if !charset_ok {
+    // Characters outside ASCII go only where the part says it is UTF-8.
+    let labelled_utf8 = content_type.contains("charset=utf-8") || content_type.contains("charset=\"utf-8\"");
+    if !charset_ok || (!footer.is_ascii() && !labelled_utf8) {
         return None;
     }
     let body_text = std::str::from_utf8(body).ok()?;
@@ -178,6 +186,13 @@ mod tests {
 
     fn text(b: Option<Vec<u8>>) -> String {
         String::from_utf8(b.expect("a footer was added")).unwrap()
+    }
+
+    #[test]
+    fn a_boundary_in_capitals_is_found_and_a_footer_beyond_ascii_needs_utf8() {
+        let m = b"Content-Type: multipart/mixed; boundary=\"----=_NextPart_AbC\"\r\n\r\n------=_NextPart_AbC\r\nContent-Type: text/plain\r\n\r\nHi\r\n------=_NextPart_AbC--\r\n";
+        assert!(text(append_footer(m, "Confidential")).contains("Confidential"));
+        assert_eq!(append_footer(b"Content-Type: text/plain; charset=us-ascii\r\n\r\nHi\r\n", "M\u{1ead}t"), None);
     }
 
     #[test]

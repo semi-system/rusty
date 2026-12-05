@@ -72,12 +72,20 @@ pub fn decode(value: &str) -> String {
         return value.to_owned();
     }
     let mut out = String::with_capacity(value.len());
+    const MAX_WORD: usize = 1024;
     let mut rest = value;
     let mut last_was_word = false;
     while let Some(start) = rest.find("=?") {
         let before = rest.get(..start).unwrap_or("");
         let tail = rest.get(start + 2..).unwrap_or("");
+        // An encoded word is short (RFC 2047: 75 characters): looking only this far keeps a header made of openings linear.
+        let mut near = tail.len().min(MAX_WORD);
+        while !tail.is_char_boundary(near) {
+            near -= 1;
+        }
+        let far = tail.get(near..).unwrap_or("");
         let decoded = (|| {
+            let tail = tail.get(..near)?;
             let (charset, tail) = tail.split_once('?')?;
             let (enc, tail) = tail.split_once('?')?;
             let (text, after) = tail.split_once("?=")?;
@@ -86,15 +94,15 @@ pub fn decode(value: &str) -> String {
                 "Q" | "q" => quoted(text.as_bytes())?,
                 _ => return None,
             };
-            Some((to_text(&bytes, charset.split('*').next().unwrap_or(charset)), after))
+            Some((to_text(&bytes, charset.split('*').next().unwrap_or(charset)), after.len() + far.len()))
         })();
         match decoded {
-            Some((text, after)) => {
+            Some((text, left)) => {
                 if !(last_was_word && before.trim().is_empty()) {
                     out.push_str(before);
                 }
                 out.push_str(&text);
-                rest = after;
+                rest = tail.get(tail.len() - left..).unwrap_or("");
                 last_was_word = true;
             }
             None => {
@@ -116,6 +124,9 @@ mod tests {
     #[test]
     fn encoded_words_are_decoded_and_the_rest_is_left_alone() {
         assert_eq!(decode("plain text"), "plain text");
+        // A megabyte of openings that never close is done at once.
+        let hostile = "=?a?Q? x".repeat(130_000);
+        assert_eq!(decode(&hostile), hostile);
         assert_eq!(decode("=?utf-8?Q?Caf=C3=A9_menu?="), "Café menu");
         assert_eq!(decode("=?UTF-8?B?Q2Fmw6k=?= and more"), "Café and more");
         assert_eq!(decode("=?iso-8859-1?Q?Caf=E9?="), "Café");
