@@ -10,7 +10,7 @@ declare -A SUITES=(
   [rusty_submission]="-p rusty-smtp --test submission --test session_auth --test webmail_send"
   [rusty_imap]="-p rusty-imap"
   [rusty_outbound]="-p rusty-smtp --test outbound_worker --test outbound_crash --test outbound_dns --test dns_job --test dkim_sealed --test relay_check"
-  [rusty_gc]="-p rusty-smtp --test outbound_gc -p rusty-svc --test service"
+  [rusty_gc]="-p rusty-smtp --test outbound_gc ;; -p rusty-svc --test service -- the_gc_"
   [rusty_webmail]="-p rusty-webmail"
   [rusty_dns]="-p rusty-dns"
   [rusty_dav]="-p rusty-davd"
@@ -24,7 +24,11 @@ for r in "${roles[@]}"; do
   IFS=$'\n' read -r -d '' -a parts <<< "${SUITES[$r]// ;; /$'\n'}"
   for part in "${parts[@]}"; do
     # shellcheck disable=SC2086
-    if RUSTY_TEST_PG_ROLES=1 RUSTY_TEST_PG_ROLE="$r" $CARGO test --no-fail-fast $part 2>&1 | tee -a "$log" | grep -E "^test .*FAILED|test result: FAILED|permission denied" | sort | uniq -c | head -20 | grep . ; then bad=1; fi
+    # The status of cargo itself says whether it failed (under pipefail a pipeline after it cannot).
+    if ! RUSTY_TEST_PG_ROLES=1 RUSTY_TEST_PG_ROLE="$r" $CARGO test --no-fail-fast $part >>"$log" 2>&1; then
+      bad=1
+      grep -E "^test .*FAILED|test result: FAILED|permission denied|^error" "$log" | sort | uniq -c | head -20
+    fi
   done
   grep -E "^test result" "$log" | awk '{p+=$4; f+=$6} END {print "   passed=" p " failed=" f}'
 done

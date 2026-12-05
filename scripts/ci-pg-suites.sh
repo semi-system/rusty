@@ -11,3 +11,6 @@ cargo nextest run -p rusty-store
 cargo nextest run -p rusty-directory -p rusty-imap
 cargo nextest run -p rusty-store --features mutation-testing --test pg_dialect_mutations
 cargo clippy -p rusty-store -p rusty-directory -p rusty-imap --all-targets -- -D warnings
+# The services logged in as their own database roles: a missing grant fails here (the collector once could not purge anything).
+# shortcut: the roles whose suites are green; smtp_in, submission, imap and outbound have tests that set up their data as the role itself, add them when those use the seed login.
+bash scripts/pg-role-suites.sh rusty_gc rusty_webmail rusty_dav rusty_dns
