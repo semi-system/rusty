@@ -58,6 +58,10 @@ impl OutboxRepo for PgRepo {
         Ok(())
     }
 
+    async fn retry(&self, id: i64) -> Result<bool> {
+        Ok(sqlx::query(r(sql::RETRY)).bind(id).execute(self.store.pool()).await.map_err(map_db_error)?.rows_affected() > 0)
+    }
+
     async fn fail_stuck(&self, older_than_secs: i64) -> Result<u64> {
         Ok(sqlx::query(r(sql::FAIL_STUCK)).bind(older_than_secs).execute(self.store.pool()).await.map_err(map_db_error)?.rows_affected())
     }

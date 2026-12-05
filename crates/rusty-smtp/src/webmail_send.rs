@@ -40,9 +40,29 @@ impl WebmailSendService {
         let outcome = Self::send(handler, ctx, &item).await;
         match outcome {
             Ok(()) => ctx.outbox.finish(item.id, "sent", None).await?,
-            Err(word) => ctx.outbox.finish(item.id, "failed", Some(word)).await?,
+            // A passing failure is tried again (the submission steps deliver each copy once however often they run).
+            Err(word) if word == SubmitRefusal::Busy.word() && ctx.outbox.retry(item.id).await? => {}
+            Err(word) => {
+                Self::give_back(ctx, &item).await;
+                ctx.outbox.finish(item.id, "failed", Some(word)).await?;
+            }
         }
         Ok(true)
+    }
+
+    /// A message that will not be sent goes back to the person: into Drafts, with a word about it in the Inbox. The outbox blob is not kept for ever.
+    async fn give_back(ctx: &Context, item: &rusty_store::OutboxItem) {
+        let back = async {
+            let bytes: Bytes = ctx.blobs.get(&BlobHash::parse(&item.blob_hash)?).await?;
+            let mb = ctx.hub.open_for(item.account).await?;
+            mb.append(system_folder("drafts"), bytes, Flags::DRAFT | Flags::SEEN).await?;
+            let limits = rusty_store::MailboxLimits { quota_bytes: None, ..mb.limits() };
+            mb.with_limits(limits).append(system_folder("inbox"), Bytes::from(not_sent_notice(item)), Flags::default()).await?;
+            Ok::<_, rusty_core::Error>(())
+        };
+        if let Err(e) = back.await {
+            tracing::warn!(error = %e, "a message that was not sent could not be put back into Drafts");
+        }
     }
 
     async fn send(handler: &InboundHandler, ctx: &Context, item: &rusty_store::OutboxItem) -> std::result::Result<(), &'static str> {
@@ -87,18 +107,26 @@ impl WebmailSendService {
     }
 }
 
-/// The message that tells a person their message went but is not in Sent. What they wrote (subject, recipients) is in the body only, without control characters.
-fn no_copy_notice(item: &rusty_store::OutboxItem) -> String {
+/// A message from the server to the person about one of theirs. What they wrote (subject, recipients) is in the body only, without control characters.
+fn notice(item: &rusty_store::OutboxItem, kind: &str, title: &str, body: &str) -> String {
     let clean = |s: &str| s.chars().filter(|c| !c.is_control()).collect::<String>();
     let domain = item.sender.rsplit_once('@').map_or("localhost", |(_, d)| d);
     format!(
-        "From: Mail system <postmaster@{domain}>\r\nTo: {to}\r\nSubject: Sent, but no copy was kept in Sent\r\nDate: {date}\r\nMessage-ID: <no-copy-{id}@{domain}>\r\nAuto-Submitted: auto-generated\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\nYour message was accepted for sending, but its copy could not be stored, so you will not find it in the Sent folder.\r\nDo not send it again for that reason.\r\n\r\nSubject: {subject}\r\nTo: {recipients}\r\n\r\nPlease tell your administrator: the mail storage refused the copy.\r\n",
+        "From: Mail system <postmaster@{domain}>\r\nTo: {to}\r\nSubject: {title}\r\nDate: {date}\r\nMessage-ID: <{kind}-{id}@{domain}>\r\nAuto-Submitted: auto-generated\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n{body}\r\n\r\nSubject: {subject}\r\nTo: {recipients}\r\n",
         to = clean(&item.sender),
         date = rfc5322_date(item.created_at),
         id = item.id,
         subject = clean(&item.subject),
         recipients = clean(&item.recipients.join(", ")),
     )
+}
+
+fn no_copy_notice(item: &rusty_store::OutboxItem) -> String {
+    notice(item, "no-copy", "Sent, but no copy was kept in Sent", "Your message was accepted for sending, but its copy could not be stored, so you will not find it in the Sent folder.\r\nDo not send it again for that reason. Please tell your administrator: the mail storage refused the copy.")
+}
+
+fn not_sent_notice(item: &rusty_store::OutboxItem) -> String {
+    notice(item, "not-sent", "Your message was not sent", "This message could not be sent. It is in your Drafts folder.\r\nCheck the recipients (Bcc must be entered again) and send it again, or tell your administrator.")
 }
 
 #[async_trait]

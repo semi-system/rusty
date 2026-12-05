@@ -199,6 +199,14 @@ fn the_senders_own_return_path_is_replaced_by_ours() {
 #[test]
 fn the_outbound_copy_drops_our_internal_headers_and_bcc_but_keeps_the_received_line() {
     use rusty_smtp::message::outbound_copy;
+    let marked = String::from_utf8(outbound_copy(b"X-Rusty-Forwarded: a@one.test
+X-Rusty-List: l@one.test
+X-Rusty-Queue: 1
+Subject: x
+
+b
+")).unwrap();
+    assert!(marked.contains("X-Rusty-Forwarded: a@one.test") && marked.contains("X-Rusty-List: l@one.test") && !marked.contains("X-Rusty-Queue"), "the loop marks leave with the message: {marked}");
     let stored = b"Return-Path: <alice@example.net>\r\nReceived: from [x] by mx.example.net with ESMTPSA id 1;\r\n\tMon, 09 Nov 2026 10:00:00 +0000\r\nAuthentication-Results: mx.example.net; none\r\nReceived-SPF: pass\r\nX-Rusty-Note: internal\r\nFrom: alice@example.net\r\nBcc: secret@hidden.test\r\n\tmore@hidden.test\r\nTo: bob@remote.test\r\nSubject: hi\r\n\r\nBcc: in the body stays\r\nbody\r\n";
     let out = String::from_utf8(outbound_copy(stored)).unwrap();
     for gone in ["Return-Path", "Authentication-Results", "Received-SPF", "X-Rusty-Note", "Bcc: secret", "more@hidden.test"] {

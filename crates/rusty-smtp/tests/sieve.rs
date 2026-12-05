@@ -124,3 +124,48 @@ async fn a_redirect_queues_a_job_for_the_other_address_and_keeps_nothing_here() 
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_redirect_that_cannot_happen_keeps_the_message_and_a_reject_for_two_loses_none() {
+    for_each_backend(|b| async move {
+        let (alice, bob) = b.seed().await;
+        // No forwarding on this server: the redirect cannot happen.
+        install(&b, alice, "redirect \"elsewhere@other.example\";
+").await;
+        let s = start(&b, Opts::default()).await;
+        assert!(send(s.addr, PLAIN_MSG).await.starts_with("250"));
+        assert_eq!(b.inbox(alice, &s.blobs).await.len(), 1);
+        install(&b, alice, "require \"reject\";
+reject \"no\";
+").await;
+        let mut c = Client::hello(s.addr).await;
+        let r = c.mail("sender@remote.example", &["alice@example.net", "bob@example.net"], b"Subject: two
+
+x").await;
+        assert!(r.starts_with("250"), "{r}");
+        assert_eq!((b.inbox(alice, &s.blobs).await.len(), b.inbox(bob, &s.blobs).await.len()), (2, 1));
+        s.stop().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_redirect_passes_on_a_newsletter_and_stops_a_message_that_keeps_coming_back() {
+    for_each_backend(|b| async move {
+        let (alice, _) = b.seed().await;
+        install(&b, alice, "redirect \"elsewhere@other.example\";
+").await;
+        let mut o = Opts::default();
+        o.forward = true;
+        let s = start(&b, o).await;
+        assert!(send(s.addr, LIST_MSG).await.starts_with("250"));
+        assert_eq!(b.count("jobs").await, 1, "a list message is passed on too");
+        assert!(b.inbox(alice, &s.blobs).await.is_empty());
+        // It comes back with our mark: kept, not sent round again.
+        assert!(send(s.addr, &[&b"X-Rusty-Forwarded: alice@example.net
+"[..], PLAIN_MSG].concat()).await.starts_with("250"));
+        assert_eq!(b.count("jobs").await, 1);
+        s.stop().await;
+    })
+    .await;
+}

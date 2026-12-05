@@ -631,6 +631,9 @@ impl Inner {
             job_key: &key,
         });
         let mailbox = s.ctx.hub.open_for(account).await?;
+        // A bounce is stored whatever the quota says: refused here, the job would run again and send to those who already have the message.
+        let limits = rusty_store::MailboxLimits { quota_bytes: None, ..mailbox.limits() };
+        let mailbox = mailbox.with_limits(limits);
         let folder = crate::inbound::system_folder("inbox");
         let id = dsn::delivery_id(&key, failures);
         let raw = Bytes::from(bytes);

@@ -40,7 +40,7 @@ const MAX_FORWARD_MEMBERS: usize = 100;
 /// More `Received` fields than this on a message for a list with outside members is a mail loop (RFC 5321 6.3 suggests a limit of this size).
 const MAX_HOPS: usize = 25;
 /// The header that marks a message as already forwarded by a list of this server, with the list address as its value.
-const LIST_HEADER: &str = "X-Rusty-List";
+pub(crate) const LIST_HEADER: &str = "X-Rusty-List";
 /// Memory is reserved while a message is received in steps of this many bytes.
 const RESERVE_STEP: u64 = 256 * 1024;
 /// A message in flight exists about four times (received, normalised, prepared, handed to the store); the
@@ -485,25 +485,38 @@ impl InboundHandler {
         Ok(created || targets.is_empty())
     }
 
-    /// The side effects of a script that are not a stored copy: redirects and the automatic reply. Best effort, like the mail rules.
+    /// What of a script's plan can be done. A redirect obeys the same loop guard as a forward rule; when none of it can be done and the script files the message nowhere, it is kept. So is a message a
+    /// script rejects when the sender could not be refused at the door: nothing is dropped in silence.
+    fn settle_plan(&self, plan: &mut SievePlan, to: &str, original: &[u8], quarantined: bool) {
+        let wanted = !plan.redirects.is_empty();
+        let asked: Vec<String> = std::mem::take(&mut plan.redirects).into_iter().filter(|a| parse_address(a).is_ok()).map(|a| a.to_ascii_lowercase()).collect();
+        if self.forwarder.is_some() && !quarantined {
+            plan.redirects = crate::rules::forward_targets(&crate::rules::Forward { to: asked, keep: false }, original, to);
+        }
+        if plan.reject.is_some() || (wanted && plan.redirects.is_empty() && plan.folders.is_empty()) {
+            plan.keep = true;
+        }
+        if quarantined {
+            plan.vacation = None;
+        }
+    }
+
+    async fn queue_redirect(&self, account: AccountId, to: &str, original: &[u8], targets: &[String]) -> Result<(), Error> {
+        if targets.is_empty() {
+            return Ok(());
+        }
+        let (Some(queue), Some((_, domain))) = (&self.forwarder, to.rsplit_once('@')) else { return Err(Error::Busy("forwarding is not available".into())) };
+        let copy = Bytes::from(crate::rules::forwarded_copy(original, to));
+        let key = hex::encode(Sha256::digest(format!("sieve-redirect\0{}\0{}\0{}", account.0, targets.join(","), BlobHash::of(original).as_str()).as_bytes()));
+        let blob = self.blobs.put(copy.clone()).await?;
+        queue.enqueue(OutboundMessage { blob, envelope_from: to.to_owned(), recipients: targets.to_vec(), sender_domain: domain.to_owned(), account: 0, submission_key: key, bytes: copy.len() as u64 }).await
+    }
+
+    /// The automatic reply of a script. Best effort, like the mail rules.
     async fn apply_sieve_effects(&self, account: AccountId, to: &str, mail_from: &str, original: &[u8], plan: &SievePlan) {
         let Some(queue) = &self.forwarder else { return };
         let Some((_, domain)) = to.rsplit_once('@') else { return };
         let now = self.options.clock.now_unix();
-        let targets: Vec<String> = plan.redirects.iter().filter(|a| !a.eq_ignore_ascii_case(to)).cloned().collect();
-        if !targets.is_empty() && !crate::rules::is_automatic(original, mail_from) {
-            let copy = Bytes::from(crate::rules::forwarded_copy(original, to));
-            let key = hex::encode(Sha256::digest(format!("sieve-redirect\0{}\0{}\0{}", account.0, targets.join(","), BlobHash::of(original).as_str()).as_bytes()));
-            match self.blobs.put(copy.clone()).await {
-                Ok(blob) => {
-                    let msg = OutboundMessage { blob, envelope_from: to.to_owned(), recipients: targets, sender_domain: domain.to_owned(), account: 0, submission_key: key, bytes: copy.len() as u64 };
-                    if let Err(e) = queue.enqueue(msg).await {
-                        tracing::warn!(error = %e, "a redirect of a script could not be queued");
-                    }
-                }
-                Err(e) => tracing::warn!(error = %e, "a redirect of a script could not be stored"),
-            }
-        }
         if let Some(v) = &plan.vacation {
             if crate::rules::is_automatic(original, mail_from) || mail_from.is_empty() || mail_from.eq_ignore_ascii_case(to) {
                 return;
@@ -796,7 +809,7 @@ impl InboundHandler {
         let mut results = Vec::with_capacity(accounts.len());
         for a in &accounts {
             let to = t.recipients.iter().find(|r| r.accounts.contains(a)).map(|r| r.address.as_str()).unwrap_or_default();
-            let plan = self.sieve_plan(*a, to, &t.mail_from, &t.data).await;
+            let mut plan = self.sieve_plan(*a, to, &t.mail_from, &t.data).await;
             // A script that rejects, for a message with one recipient and nobody else to tell: the sender is refused now, with the script's own words (RFC 5429).
             if let Some(reason) = plan.as_ref().and_then(|p| p.reject.as_ref()) {
                 if t.recipients.len() == 1 && accounts.len() == 1 && t.remote_recipients.is_empty() && !t.mail_from.is_empty() {
@@ -804,13 +817,29 @@ impl InboundHandler {
                     return Reply::new(550, "5.7.1", if text.is_empty() { "Message refused".to_owned() } else { text });
                 }
             }
-            let delivered = match &plan {
+            let quarantined = outcome.quarantine.is_some();
+            if let Some(p) = plan.as_mut() {
+                self.settle_plan(p, to, &t.data, quarantined);
+            }
+            let mut delivered = match &plan {
                 None => self.deliver_one(*a, &t.mail_from, &t.data, stored.clone(), folder).await,
                 Some(p) => self.deliver_planned(*a, &t.mail_from, &t.data, stored.clone(), folder, p).await,
             };
+            // A redirect is part of the delivery: when it is all there is to do and it cannot be queued, the sender is told to try again. (A retry queues it once: the key is the message.)
+            if let (true, Some(p)) = (delivered.is_ok(), &plan) {
+                if let Err(e) = self.queue_redirect(*a, to, &t.data, &p.redirects).await {
+                    if !p.keep && p.folders.is_empty() {
+                        delivered = Err(e);
+                    } else {
+                        tracing::warn!(error = %e, "a redirect of a script could not be queued; the copy is kept");
+                    }
+                }
+            }
             // A copy that was stored now (not a retry that found it) is what the account's rules act on; with a script, the script is the rules.
             if let Ok(true) = delivered {
                 match &plan {
+                    // Mail held back as spam or virus is not passed on, and nobody is answered.
+                    None if quarantined => {}
                     None => self.apply_rules(*a, to, &t.mail_from, &t.data).await,
                     Some(p) => self.apply_sieve_effects(*a, to, &t.mail_from, &t.data, p).await,
                 }

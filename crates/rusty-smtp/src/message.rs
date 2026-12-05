@@ -104,7 +104,7 @@ fn is_stripped(name: &[u8]) -> bool {
 
 /// Drop the logical headers (a header line plus its folded continuation lines) that this server
 /// reserves for itself. `headers` is the header block without the blank line, CRLF-terminated.
-fn strip_reserved(headers: &[u8], strip_bcc: bool) -> Vec<u8> {
+fn strip_reserved(headers: &[u8], strip_bcc: bool, keep_loop_marks: bool) -> Vec<u8> {
     let mut out = Vec::with_capacity(headers.len());
     let mut dropping = false;
     let mut seen_field = false;
@@ -123,7 +123,8 @@ fn strip_reserved(headers: &[u8], strip_bcc: bool) -> Vec<u8> {
             let name = line.split(|&b| b == b':').next().unwrap_or_default();
             let name = name.trim_ascii_end();
             // A submitting client's Bcc header must not reach the recipients (or the stored copy).
-            dropping = is_stripped(name) || (strip_bcc && name.eq_ignore_ascii_case(b"bcc"));
+            let mark = keep_loop_marks && [crate::rules::FORWARDED_HEADER, crate::inbound::LIST_HEADER].iter().any(|h| name.eq_ignore_ascii_case(h.as_bytes()));
+            dropping = (is_stripped(name) && !mark) || (strip_bcc && name.eq_ignore_ascii_case(b"bcc"));
         }
         if !dropping {
             out.extend_from_slice(line);
@@ -150,7 +151,7 @@ pub fn prepare_message_with(original: &[u8], trace: &Trace<'_>, extra: &[(String
     } else {
         (&norm, &[])
     };
-    let mut kept = strip_reserved(headers, trace.authenticated);
+    let mut kept = strip_reserved(headers, trace.authenticated, false);
     if !kept.is_empty() && !kept.ends_with(b"\r\n") {
         kept.extend_from_slice(b"\r\n");
     }
@@ -348,7 +349,8 @@ pub fn outbound_copy(stored: &[u8]) -> Vec<u8> {
     } else {
         (&norm, &[])
     };
-    let mut out = strip_reserved(headers, true);
+    // The loop marks leave with the message: a server that sends it back is how a loop is seen.
+    let mut out = strip_reserved(headers, true, true);
     out.extend_from_slice(rest);
     out
 }

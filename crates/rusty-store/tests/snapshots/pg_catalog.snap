@@ -416,6 +416,7 @@ COLUMN webmail_outbox.error text nullable=YES identity=NO/ collation=C default=
 COLUMN webmail_outbox.created_at bigint nullable=NO identity=NO/ collation= default=
 COLUMN webmail_outbox.finished_at bigint nullable=YES identity=NO/ collation= default=
 COLUMN webmail_outbox.send_after bigint nullable=YES identity=NO/ collation= default=
+COLUMN webmail_outbox.attempts integer nullable=NO identity=NO/ collation= default=0
 COLUMN webmail_settings.account_id bigint nullable=NO identity=NO/ collation= default=
 COLUMN webmail_settings.signature text nullable=NO identity=NO/ collation=C default=''::text
 COLUMN webmail_settings.updated_at bigint nullable=NO identity=NO/ collation= default=
@@ -1078,6 +1079,7 @@ CONSTRAINT vacation_replies.vacation_replies_sender_not_null NOT NULL sender
 CONSTRAINT vacation_replies.vacation_replies_sender_valid CHECK (length(sender) >= 1 AND length(sender) <= 320)
 CONSTRAINT webmail_outbox.webmail_outbox_account_id_fkey FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
 CONSTRAINT webmail_outbox.webmail_outbox_account_id_not_null NOT NULL account_id
+CONSTRAINT webmail_outbox.webmail_outbox_attempts_not_null NOT NULL attempts
 CONSTRAINT webmail_outbox.webmail_outbox_blob_hash_not_null NOT NULL blob_hash
 CONSTRAINT webmail_outbox.webmail_outbox_blob_valid CHECK (length(blob_hash) = 64)
 CONSTRAINT webmail_outbox.webmail_outbox_created_at_not_null NOT NULL created_at
