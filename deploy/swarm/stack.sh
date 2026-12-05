@@ -16,7 +16,7 @@ TLS_MODE="${TLS_MODE:-acme}"
 # `admin` is one task unless REPLICAS_ADMIN says more: its sessions need the shared key-value store (VALKEY=1) and the one-time setup token and the live-update hub belong to one process.
 REPLICAS_DEFAULT="${REPLICAS_DEFAULT:-2}"
 REPLICAS_ADMIN="${REPLICAS_ADMIN:-1}"
-replicas_of() { case "$1" in dav) if [ "$VALKEY" = 1 ]; then echo "$REPLICAS_DEFAULT"; else echo 1; fi ;; acme) echo 1 ;; admin) echo "$REPLICAS_ADMIN" ;; webmail) if [ "$VALKEY" = 1 ]; then echo "$REPLICAS_DEFAULT"; else echo 1; fi ;; *) echo "$REPLICAS_DEFAULT" ;; esac; }
+replicas_of() { case "$1" in submission) if [ "$VALKEY" = 1 ]; then echo "$REPLICAS_DEFAULT"; else echo 1; fi ;; dav) if [ "$VALKEY" = 1 ]; then echo "$REPLICAS_DEFAULT"; else echo 1; fi ;; acme) echo 1 ;; admin) echo "$REPLICAS_ADMIN" ;; webmail) if [ "$VALKEY" = 1 ]; then echo "$REPLICAS_DEFAULT"; else echo 1; fi ;; *) echo "$REPLICAS_DEFAULT" ;; esac; }
 LOG_LEVEL="${LOG_LEVEL:-info}"
 declare -A SECRET_NAME=() CONFIG_NAME=()
 # shellcheck source=validate.sh
@@ -825,13 +825,14 @@ cmd_deploy() {
   monitoring_prepare_volumes
   # --prune removes the services that are not in the file: the base file (the helpers only) must never prune the mail services of a system that is already running.
   local prune=(--prune); [ -z "$STACK_ONLY" ] || prune=()
+  local since; since="$(date -u +%s)"
   sw stack deploy --with-registry-auth "${prune[@]}" -c - "$STACK_NAME" < "$STATE_DIR/stack/stack.yaml"
-  wait_converged
+  wait_converged "$since"
 }
 
 # Every service of the stack at its wanted number of replicas, or the first logs of the ones that are not.
-wait_converged() {
-  local line bad
+wait_converged() { # [SINCE: when this deploy started, unix seconds]
+  local line bad since="${1:-}"
   for _ in $(seq 1 90); do
     bad=""
     while IFS= read -r line; do
@@ -839,6 +840,19 @@ wait_converged() {
       local name="${line%% *}" rep="${line#* }"
       [ "${rep%%/*}" = "${rep##*/}" ] || bad="$bad $name($rep)"
     done < <(sw stack services "$STACK_NAME" --format '{{.Name}} {{.Replicas}}' | sed 's/ (.*//' )
+    # A new task starts before the old one stops, so the replicas are full while it is still on trial: wait for the update itself, and say when the swarm rolled it back.
+    if [ -z "$bad" ] && [ -n "$since" ]; then
+      local svc state at
+      for svc in $(sw stack services "$STACK_NAME" --format '{{.Name}}'); do
+        read -r state at < <(sw service inspect "$svc" --format '{{if .UpdateStatus}}{{.UpdateStatus.State}} {{.UpdateStatus.StartedAt.Unix}}{{end}}' 2>/dev/null) || continue
+        # An update of an earlier deploy keeps its status: only one of this deploy counts (a minute of slack for the clocks).
+        [[ "${at:-}" =~ ^[0-9]+$ ]] && [ "$at" -ge $((since - 60)) ] || continue
+        case "$state" in
+          updating) bad="$bad $svc(updating)" ;;
+          paused | rollback_*) die "deploy: the update of $svc failed ($state): the swarm keeps or restores the previous release (./rusty-swarm logs ${svc#"${STACK_NAME}"_})" ;;
+        esac
+      done
+    fi
     [ -n "$bad" ] || { echo "deploy: every service is at its replicas"; return 0; }
     sleep 4
   done
