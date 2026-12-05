@@ -229,8 +229,9 @@ impl Session {
                 let mut flags_changed = false;
                 if sets_seen && !read_only && !flags.contains(Flags::SEEN) {
                     let new = flags | Flags::SEEN;
-                    match mb.set_flags(entry.id, new).await {
-                        Ok(()) => {
+                    // Only \Seen is added: the snapshot of this session may be old, and writing it back would undo what another client changed since.
+                    match mb.update_flags_many(&[entry.id], Flags::SEEN, Flags::empty()).await {
+                        Ok(_) => {
                             flags = new;
                             flags_changed = true;
                             if let Some(e) = self.sel.as_mut().and_then(|s| s.entries.get_mut(idx)) {
@@ -242,17 +243,19 @@ impl Session {
                     }
                 }
                 let kw: &[String] = keywords.get(&entry.id).map_or(&[][..], Vec::as_slice);
-                let buf = out.buf();
-                buf.extend_from_slice(format!("* {} FETCH (", idx + 1).as_bytes());
+                out.buf().extend_from_slice(format!("* {} FETCH (", idx + 1).as_bytes());
                 let mime = raw.as_deref().map(structure::parse);
                 let mut first = true;
                 for item in &wanted {
                     if !first {
-                        buf.push(b' ');
+                        out.buf().push(b' ');
                     }
                     first = false;
-                    write_item(buf, item, &entry, flags, kw, raw.as_deref(), mime.as_ref());
+                    write_item(out.buf(), item, &entry, flags, kw, raw.as_deref(), mime.as_ref());
+                    // The same body asked for over and over in one command must not pile up in memory.
+                    out.flush_if_big().await?;
                 }
+                let buf = out.buf();
                 if flags_changed && !wants_flags {
                     buf.push(b' ');
                     buf.extend_from_slice(b"FLAGS ");

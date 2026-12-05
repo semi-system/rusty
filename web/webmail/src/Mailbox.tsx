@@ -97,6 +97,8 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
       setPicked(new Set<number>());
       if (folder === OUTBOX || folder === SETTINGS || folder === AGENDA) return;
       const page = await props.api.messages(folder, undefined, search() || undefined);
+      // Another folder was opened while this one was being read: its answer must not be shown under that name.
+      if (current() !== folder) return;
       setItems(page.items);
       setNext(page.next);
     });
@@ -111,6 +113,7 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
       const n = next();
       if (f === null || n === null) return;
       const page = await props.api.messages(f, n, search() || undefined);
+      if (current() !== f) return;
       setItems([...items(), ...page.items]);
       setNext(page.next);
     });
@@ -267,7 +270,7 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
   const emptyTrash = () =>
     guard(async () => {
       const f = trash();
-      if (f === undefined) return;
+      if (f === undefined || !window.confirm(t('trash.emptyAsk'))) return;
       await props.api.emptyFolder(f.id);
       await refetchFolders();
       if (current() === f.id) await open(f.id);
@@ -498,11 +501,12 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
                 )}
               </For>
             </ul>
-            <Show when={next() !== null}>
-              <button type="button" class="quiet" onClick={() => void more()}>
-                {t('list.more')}
-              </button>
-            </Show>
+          </Show>
+          {/* Also under an empty list: a search or a folder with wide gaps goes on further back. */}
+          <Show when={next() !== null}>
+            <button type="button" class="quiet" onClick={() => void more()}>
+              {t('list.more')}
+            </button>
           </Show>
         </section>
         <article class="reader">

@@ -192,8 +192,8 @@ async fn messages(app: &WebmailApp, req: Request) -> Response {
         }
         hi = lo + 1;
     }
-    // A search that stopped at its bound of work goes on from where it got to.
-    let next = if more { out.last().map(|i| i.uid) } else if search.is_some() && hi > 1 { Some(hi) } else { None };
+    // A page that stopped at its bound of work (a search, a folder with wide gaps) goes on from where it got to.
+    let next = if more { out.last().map(|i| i.uid) } else if hi > 1 { Some(hi) } else { None };
     json(&PageJson { items: out, next })
 }
 
