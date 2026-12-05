@@ -315,6 +315,7 @@ COLUMN mailbox_transfers.error text nullable=YES identity=NO/ collation=C defaul
 COLUMN mailbox_transfers.created_at bigint nullable=NO identity=NO/ collation= default=
 COLUMN mailbox_transfers.finished_at bigint nullable=YES identity=NO/ collation= default=
 COLUMN mailbox_transfers.expires_at bigint nullable=NO identity=NO/ collation= default=
+COLUMN mailbox_transfers.claimed_at bigint nullable=YES identity=NO/ collation= default=
 COLUMN mailboxes.id bigint nullable=NO identity=YES/ALWAYS collation= default=
 COLUMN mailboxes.account_id bigint nullable=NO identity=NO/ collation= default=
 COLUMN mailboxes.next_msg_id bigint nullable=NO identity=NO/ collation= default=1
@@ -340,6 +341,7 @@ COLUMN message_searches.error text nullable=YES identity=NO/ collation=C default
 COLUMN message_searches.created_at bigint nullable=NO identity=NO/ collation= default=
 COLUMN message_searches.finished_at bigint nullable=YES identity=NO/ collation= default=
 COLUMN message_searches.expires_at bigint nullable=NO identity=NO/ collation= default=
+COLUMN message_searches.claimed_at bigint nullable=YES identity=NO/ collation= default=
 COLUMN message_stats.domain_id bigint nullable=NO identity=NO/ collation= default=
 COLUMN message_stats.day bigint nullable=NO identity=NO/ collation= default=
 COLUMN message_stats.direction text nullable=NO identity=NO/ collation=C default=

@@ -317,6 +317,11 @@ impl Inner {
         let settle = Settle { ctx, job, fence };
         let cfg = &self.opts.cfg;
         let now = ctx.jobs.now().await?;
+        // The domain slot first: a backlog to one domain must not read every body again each few seconds only to be put back. (A message too old to try needs no slot.)
+        let domain_slot = self.domains.try_acquire(&payload.destination);
+        if domain_slot.is_none() && !expired(cfg, job.created_at, now) {
+            return ctx.jobs.reschedule(job.id, job.epoch, &payload.encode(), "destination busy", BUSY_RETRY_SECS).await;
+        }
         let original = match ctx.blobs.get(&payload.blob).await {
             Ok(b) => b,
             Err(Error::NotFound(_)) => {
@@ -333,10 +338,7 @@ impl Inner {
             self.record(ctx, job, &payload, "expired", &payload.recipients, Said::new(None, Some("4.4.7"), "delivery attempts continued for too long and were abandoned")).await;
             return self.bounce_and_finish(&settle, &payload, &original, failures, now).await;
         }
-        let Some(_domain_slot) = self.domains.try_acquire(&payload.destination) else {
-            // Another delivery to this domain holds the cap: try again shortly without spending a try.
-            return ctx.jobs.reschedule(job.id, job.epoch, &payload.encode(), "destination busy", BUSY_RETRY_SECS).await;
-        };
+        let _domain_slot = domain_slot;
 
         let message = match self.signed(&payload, &original).await {
             Ok(m) => m,

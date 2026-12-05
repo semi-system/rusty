@@ -39,13 +39,20 @@ pub struct DavAuth {
     throttle: Arc<dyn RateLimiter>,
     salt: [u8; 32],
     cache: Mutex<HashMap<[u8; 32], (Instant, AccountId, String)>>,
+    /// Where "this password must be changed first" is read; the other mail protocols refuse such an account, and so does this one.
+    plans: Option<Arc<dyn rusty_store::PlanRepo>>,
 }
 
 impl DavAuth {
     pub fn new(authenticator: Arc<dyn Authenticator>, directory: Directory, throttle: Arc<dyn RateLimiter>) -> DavAuth {
         let mut salt = [0u8; 32];
         OsRng.fill_bytes(&mut salt);
-        DavAuth { authenticator, directory, throttle, salt, cache: Mutex::new(HashMap::new()) }
+        DavAuth { authenticator, directory, throttle, salt, cache: Mutex::new(HashMap::new()), plans: None }
+    }
+
+    pub fn with_plans(mut self, plans: Arc<dyn rusty_store::PlanRepo>) -> DavAuth {
+        self.plans = Some(plans);
+        self
     }
 
     /// The name and the password of a `Authorization: Basic` value.
@@ -130,6 +137,13 @@ impl DavAuth {
             Ok(true) => {}
             Ok(false) => return fail().await,
             Err(_) => return Err(Refused::Busy),
+        }
+        if let Some(plans) = &self.plans {
+            match plans.must_change_password(account.0).await {
+                Ok(false) => {}
+                Ok(true) => return fail().await,
+                Err(_) => return Err(Refused::Busy),
+            }
         }
         for k in &keys {
             self.throttle.record_success(peer, k).await;

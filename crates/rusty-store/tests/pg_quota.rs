@@ -56,3 +56,19 @@ async fn a_delivery_stamps_the_mailbox_and_an_append_does_not() {
     mb.deliver(INBOX, msg(20), Flags::empty(), DeliveryId::derive(&rusty_core::BlobHash::of(b"x"), "a", "b")).await.unwrap();
     assert_eq!(scalar(&b, "SELECT count(*) FROM mailboxes WHERE last_delivery_at IS NOT NULL").await, 1, "a delivery is");
 }
+
+#[tokio::test]
+async fn a_copy_that_would_pass_the_quota_is_refused() {
+    if pg_admin_url().is_none() {
+        return;
+    }
+    let b = pg_backend().await.unwrap();
+    let (_, _, mb) = acct(&b, "copyq").await;
+    let size = u64::try_from(msg(1000).len()).unwrap();
+    let mb = mb.with_limits(MailboxLimits { quota_bytes: Some(size + size / 2), ..MailboxLimits::default() });
+    let a = mb.append(INBOX, msg(1000), Flags::empty()).await.unwrap();
+    let other = mb.create_folder(None, "Copies").await.unwrap();
+    let over = mb.copy_many(&[a.id], other).await;
+    assert!(matches!(over, Err(Error::Quota(_))), "{over:?}");
+    assert_eq!(scalar(&b, "SELECT count(*) FROM messages").await, 1);
+}

@@ -1034,6 +1034,7 @@ impl MailboxRepo for PgRepo {
 
     async fn copy_many(
         &self,
+        quota_bytes: Option<i64>,
         mb: MailboxId,
         ids: &[i64],
         to: FolderId,
@@ -1077,6 +1078,14 @@ impl MailboxRepo for PgRepo {
                     .fetch_optional(&mut *c)
                     .await?
                     .ok_or_else(not_found_mailbox)?;
+                // The mailbox row is locked by the statement above: the usage read here is the one the insert below adds to.
+                if let Some(limit) = quota_bytes {
+                    let used: i64 = sqlx::query_scalar(crate::repo::pg_lit(q::USED_BYTES)).bind(mb.0).fetch_one(&mut *c).await?;
+                    let add: i64 = sqlx::query_scalar("SELECT COALESCE(SUM(size), 0)::bigint FROM messages WHERE mailbox_id = $1 AND id = ANY($2)").bind(mb.0).bind(&src).fetch_one(&mut *c).await?;
+                    if used.saturating_add(add) > limit {
+                        return Err(rusty_core::Error::Quota("mailbox is full".into()).into());
+                    }
+                }
                 let new_ids: Vec<i64> = (0..n).map(|k| first_id + k).collect();
                 let uids: Vec<i64> = (0..n).map(|k| first_uid + k).collect();
                 let seqs: Vec<i64> = (0..n).map(|k| first_seq + k).collect();

@@ -156,3 +156,14 @@ async fn the_health_check_asks_options_and_a_closed_port_is_not_healthy() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!rusty_davd::health::healthy(w.addr, Duration::from_secs(1), false).await);
 }
+
+#[tokio::test]
+async fn an_account_that_must_change_its_password_is_refused_like_by_the_mail_protocols() {
+    let w = world().await;
+    let store = Store::open(StoreConfig::postgres(w._db.seed_url())).await.unwrap();
+    let alice = Directory::with_repo(store.repos().directory.clone()).find_account("alice@one.test").await.unwrap().unwrap().id;
+    store.repos().plans.set_must_change_password(alice.0, true).await.unwrap();
+    let own = basic("alice@one.test", "alice-password-1");
+    assert_eq!(call(w.addr, "PROPFIND", "/dav/", Some(&own), &[("Depth", "0")], "").await.status, 401);
+    w.stop.cancel();
+}

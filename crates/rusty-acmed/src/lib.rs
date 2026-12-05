@@ -33,6 +33,11 @@ pub struct Running {
 
 /// The account of `file`, or a new one written to it (0600, never over an existing file).
 async fn account(directory_url: &str, contact: Option<&str>, file: &Path, root_ca: Option<&Path>) -> Result<Account> {
+    // An account belongs to one authority: after a change of `directory_url` (staging to production) the old one is set aside and a new one made.
+    let other_authority = std::fs::read_to_string(file).is_ok_and(|s| s.contains("\"directory\":\"") && !s.contains(&format!("\"directory\":\"{directory_url}\"")));
+    if other_authority {
+        std::fs::rename(file, file.with_extension("old")).map_err(|e| Error::storage_with("the account of the other authority cannot be set aside", e))?;
+    }
     match std::fs::read_to_string(file) {
         Ok(saved) => Account::open(directory_url, contact, Some(&saved), root_ca).await,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {

@@ -137,8 +137,8 @@ pub async fn collect(b: &Backend, p: &stmts::Probe) -> Vec<Shape> {
     shape!("move_message", true, r.move_message(id, m, f));
     shape!("move_many (10)", true, r.move_many(id, &ids[100..110], f));
     shape!("move_many (100)", true, r.move_many(id, &ids[110..210], f));
-    shape!("copy_many (10)", true, r.copy_many(id, &ids[320..330], f));
-    shape!("copy_many (100)", true, r.copy_many(id, &ids[300..400], f));
+    shape!("copy_many (10)", true, r.copy_many(None, id, &ids[320..330], f));
+    shape!("copy_many (100)", true, r.copy_many(None, id, &ids[300..400], f));
     shape!("set_subscribed", true, r.set_subscribed(id, f, false));
     shape!("expunge", true, r.expunge(id, rusty_core::MessageId(ids[2])));
     // The message just expunged is the deleted one the reads look at (the purges below remove it).
