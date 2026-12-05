@@ -218,6 +218,9 @@ struct MessageJson {
     bcc: String,
     subject: String,
     message_id: String,
+    /// Where an answer goes when it is not the sender, and (of a draft) what it answers.
+    reply_to: String,
+    in_reply_to: String,
     /// The plain text of the message; empty when it has none.
     text: String,
     text_truncated: bool,
@@ -261,6 +264,8 @@ async fn message(app: &WebmailApp, req: Request) -> Response {
         bcc: v.headers.bcc,
         subject: v.headers.subject,
         message_id: v.headers.message_id,
+        reply_to: v.headers.reply_to,
+        in_reply_to: v.headers.in_reply_to,
         text: v.text,
         text_truncated: v.text_truncated,
         html_only: v.html_only,
