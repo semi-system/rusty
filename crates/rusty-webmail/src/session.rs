@@ -74,6 +74,9 @@ pub struct Session {
     pub csrf: String,
     pub created: u64,
     pub last_seen: u64,
+    /// When the password in use at sign-in had been set (0: never changed). Another value now means it was changed since.
+    #[serde(default)]
+    pub password_set_at: i64,
 }
 
 impl Session {
@@ -126,10 +129,10 @@ impl SessionStore {
     }
 
     /// Open a session for `account`. The id is new at every sign-in. Returns the id (for the cookie) and the record.
-    pub async fn create(&self, account: AccountId, address: &str) -> Result<(String, Session)> {
+    pub async fn create(&self, account: AccountId, address: &str, password_set_at: i64) -> Result<(String, Session)> {
         let now = self.clock.unix_secs();
         let id = random_hex();
-        let session = Session { account: account.0, address: address.to_owned(), csrf: random_hex(), created: now, last_seen: now };
+        let session = Session { account: account.0, address: address.to_owned(), csrf: random_hex(), created: now, last_seen: now, password_set_at };
         let bytes = serde_json::to_vec(&session).map_err(|_| Error::storage("session encoding failed"))?;
         self.kv.set(&session_key(&id), &bytes, self.cfg.idle).await?;
         Ok((id, session))

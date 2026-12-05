@@ -123,7 +123,8 @@ impl WebmailAuth {
             Err(_) => return Err(SignInError::Unavailable),
         }
         let label = parse_address(address).map_or_else(|_| address.trim().to_ascii_lowercase(), |(l, d)| format!("{l}@{d}"));
-        let opened = self.sessions.create(account, &label).await.map_err(|_| SignInError::Unavailable)?;
+        let set_at = self.directory.password_changed_at(account).await.map_err(|_| SignInError::Unavailable)?.unwrap_or(0);
+        let opened = self.sessions.create(account, &label, set_at).await.map_err(|_| SignInError::Unavailable)?;
         for k in &keys {
             self.throttle.record_success(peer, k).await;
         }
@@ -144,8 +145,8 @@ impl WebmailAuth {
     pub async fn session(&self, session_id: &str) -> Result<Option<Session>> {
         let Some(session) = self.sessions.get(session_id).await? else { return Ok(None) };
         // A password set after the sign-in (by whoever: the admin web, rustyctl) ends the session.
-        let changed = self.directory.password_changed_at(session.account_id()).await?;
-        let stale = changed.is_some_and(|at| i64::try_from(session.created).is_ok_and(|created| created < at));
+        // Compared with the value seen at sign-in, never with this service's clock: the database may run on another machine.
+        let stale = self.directory.password_changed_at(session.account_id()).await?.unwrap_or(0) != session.password_set_at;
         if !stale && matches!(self.directory.account_status(session.account_id()).await?, Some(AccountStatus::Active)) {
             Ok(Some(session))
         } else {
