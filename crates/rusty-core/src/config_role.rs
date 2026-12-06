@@ -112,8 +112,13 @@ impl StartupConfig {
     /// the module docs), then the usual schema and bounds apply. A role that does not touch blobs gets
     /// [`UNUSED_BLOB_DIR`] in `blob_dir` and may not carry one.
     pub fn from_toml_str_for(role: Role, s: &str) -> Result<StartupConfig> {
+        let table: Table = s.parse().map_err(|_| Error::Invalid("configuration is not valid (syntax or schema)".into()))?;
+        Self::from_table_for(role, table)
+    }
+
+    /// [`StartupConfig::from_toml_str_for`] on the parsed table (a file or the environment gives one).
+    pub(crate) fn from_table_for(role: Role, mut table: Table) -> Result<StartupConfig> {
         let invalid = || Error::Invalid("configuration is not valid (syntax or schema)".into());
-        let mut table: Table = s.parse().map_err(|_| invalid())?;
         if let Some(key) = table.keys().find(|k| !role.allows(k)) {
             let section = shown(key);
             return Err(Error::Invalid(format!("[{section}] is not accepted in the configuration of the {} service", role.name())));
