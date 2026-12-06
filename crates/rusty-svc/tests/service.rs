@@ -489,3 +489,10 @@ async fn a_refused_login_ends_the_migration_with_a_fixed_word_and_copies_nothing
     assert!(repo.request_cancel(queued).await.unwrap());
     assert_eq!(repo.get(queued).await.unwrap().unwrap().state, "cancelled");
 }
+
+#[tokio::test]
+async fn the_index_worker_rests_when_every_message_is_read() {
+    let p = parts().await;
+    let c = ctx(&p).await;
+    assert_eq!(rusty_svc::IndexService::run_once(&c).await.unwrap(), 0);
+}

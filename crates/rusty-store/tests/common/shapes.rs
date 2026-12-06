@@ -153,6 +153,11 @@ pub async fn collect(b: &Backend, p: &stmts::Probe) -> Vec<Shape> {
     shape!("list_folder", false, r.list_folder(id, INBOX, 0, 50));
     shape!("changes_since", false, r.changes_since(id, 0, 50));
     shape!("list_folders", false, r.list_folders(id));
+    let pats = ["%one%".to_owned(), "%".to_owned(), "%".to_owned()];
+    shape!("search_headers", false, r.search_headers(id, None, &pats, None, 50));
+    shape!("header_candidates", false, r.header_candidates(id, INBOX, "%one%"));
+    shape!("unindexed", false, r.unindexed(50));
+    shape!("set_search_text", false, r.set_search_text(id, rusty_core::MessageId(ids[3]), "text"));
     shape!("get_message", false, r.get_message(id, rusty_core::MessageId(ids[3])));
     shape!("get_raw_ref", false, r.get_raw_ref(id, rusty_core::MessageId(ids[3])));
     shape!("keywords", false, r.keywords(id, rusty_core::MessageId(ids[3])));

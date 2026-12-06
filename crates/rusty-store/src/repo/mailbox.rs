@@ -73,6 +73,13 @@ pub struct NewMessage {
     pub quota_bytes: Option<i64>,
 }
 
+/// A message found by a search, with the folder it is in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchHit {
+    pub summary: crate::mailbox::MessageSummary,
+    pub folder: FolderId,
+}
+
 /// Idempotency key of a delivery. `created_at: None` = database clock; `Some(t)` is stored
 /// verbatim as `deliveries.created_at` AND as the message's `internal_date` (test twins and, one
 /// day, a client IMAP APPEND date; the facade bounds it with `MAX_SUPPLIED_TIME`).
@@ -359,6 +366,14 @@ pub trait MailboxRepo: Send + Sync {
         after_uid: u32,
         limit: i64,
     ) -> Result<Vec<MessageSummary>>;
+    /// The live messages (of one folder, or of all) whose `search_text` fits every one of the three LIKE `patterns` (`%` fits all), newest first, with an id below `before`.
+    async fn search_headers(&self, mb: MailboxId, folder: Option<FolderId>, patterns: &[String; 3], before: Option<i64>, limit: i64) -> Result<Vec<SearchHit>>;
+    /// The ids of the live messages of a folder that may fit the LIKE `pattern`: those whose `search_text` fits it and those not read yet.
+    async fn header_candidates(&self, mb: MailboxId, folder: FolderId, pattern: &str) -> Result<Vec<i64>>;
+    /// Messages not read for the search yet, over every mailbox: (account, mailbox, message), at most `limit`.
+    async fn unindexed(&self, limit: i64) -> Result<Vec<(AccountId, MailboxId, MessageId)>>;
+    /// Keep the text of a message that was not read yet (a message that has one keeps it).
+    async fn set_search_text(&self, mb: MailboxId, id: MessageId, text: &str) -> Result<()>;
     async fn changes_since(&self, mb: MailboxId, seq: i64, limit: i64) -> Result<ChangePage>;
 }
 
@@ -462,6 +477,13 @@ pub mod sql_text {
     pub const LATEST_SEQ: &str = "SELECT next_change_seq - 1 FROM mailboxes WHERE id = $1";
     pub const KEYWORDS_OF: &str = "SELECT keyword FROM keywords \
         WHERE mailbox_id = $1 AND message_id = $2 ORDER BY keyword";
+    pub const SEARCH_HEADERS: &str = "SELECT id, uid, size, internal_date, subject, from_addr, flags, thread_id, folder_id FROM messages \
+        WHERE mailbox_id = $1 AND deleted_at IS NULL AND (CAST($2 AS BIGINT) IS NULL OR folder_id = $2) \
+        AND search_text LIKE $3 AND search_text LIKE $4 AND search_text LIKE $5 AND id < COALESCE(CAST($6 AS BIGINT), 9223372036854775807) ORDER BY id DESC LIMIT $7";
+    pub const HEADER_CANDIDATES: &str = "SELECT id FROM messages WHERE mailbox_id = $1 AND folder_id = $2 AND deleted_at IS NULL AND (search_text IS NULL OR search_text LIKE $3)";
+    pub const UNINDEXED: &str = "SELECT mb.account_id, m.mailbox_id, m.id FROM messages m JOIN mailboxes mb ON mb.id = m.mailbox_id \
+        WHERE m.search_text IS NULL AND m.deleted_at IS NULL ORDER BY m.mailbox_id, m.id LIMIT $1";
+    pub const SET_SEARCH_TEXT: &str = "UPDATE messages SET search_text = $3 WHERE mailbox_id = $1 AND id = $2 AND search_text IS NULL";
     pub const LIST_FOLDER: &str = "SELECT id, uid, size, internal_date, subject, from_addr, \
         flags, thread_id FROM messages WHERE mailbox_id = $1 AND folder_id = $2 AND uid > $3 \
         AND deleted_at IS NULL ORDER BY uid LIMIT $4";

@@ -897,6 +897,34 @@ impl Mailbox {
         self.repo.list_folder(self.id, folder, after_uid, limit).await
     }
 
+    /// The messages (of one folder, or of every folder) whose subject, sender or recipients (names and addresses) hold every word of `query` (at most three are used), in any case and with or without
+    /// accents: newest first, with an id below `before`. A message from before the search existed is found once the IMAP service has read it. `Invalid` for a query with no word.
+    pub async fn search_headers(&self, query: &str, folder: Option<FolderId>, before: Option<i64>, limit: u32) -> Result<Vec<crate::repo::SearchHit>> {
+        let folded = rusty_mime::fold(query);
+        let mut words = folded.split_whitespace().take(3).map(like_pattern);
+        let Some(first) = words.next() else { return Err(Error::Invalid("a search needs a word".into())) };
+        let patterns = [first, words.next().unwrap_or_else(|| "%".into()), words.next().unwrap_or_else(|| "%".into())];
+        let limit = page_limit(limit)?;
+        self.repo.search_headers(self.id, folder, &patterns, before, limit).await
+    }
+
+    /// The messages of `folder` that may hold `needle` (a piece of text, in any case and with or without accents) in the subject, sender or recipients: a sure superset, with the messages the search has
+    /// not read yet. The IMAP search decides the rest from the message itself.
+    pub async fn header_candidates(&self, folder: FolderId, needle: &str) -> Result<HashSet<MessageId>> {
+        let pattern = like_pattern(rusty_mime::fold(needle));
+        Ok(self.repo.header_candidates(self.id, folder, &pattern).await?.into_iter().map(MessageId).collect())
+    }
+
+    /// Read a message that has no text for the search yet and keep it. A message whose body is gone, or that cannot be read, gets an empty text (it is not asked for again); a store that fails is an error.
+    pub async fn index_for_search(&self, id: MessageId) -> Result<()> {
+        let text = match self.get_raw(id).await {
+            Ok(raw) => rusty_mime::parse_envelope(&raw).map(|e| e.search).unwrap_or_default(),
+            Err(Error::NotFound(_)) => String::new(),
+            Err(e) => return Err(e),
+        };
+        self.repo.set_search_text(self.id, id, &text).await
+    }
+
     /// One page of change-log entries with `seq > seq`, ordered by seq: at most `limit`
     /// entries, clamped to [`MAX_PAGE`]; `limit == 0` is `Invalid`. `more` is true if entries
     /// follow the last one returned; continue from its `seq`.
@@ -904,4 +932,17 @@ impl Mailbox {
         let limit = page_limit(limit)?;
         self.repo.changes_since(self.id, seq, limit).await
     }
+}
+
+/// `%text%` for LIKE, with the characters LIKE reads as its own written as themselves.
+fn like_pattern(text: impl AsRef<str>) -> String {
+    let mut out = String::from("%");
+    for c in text.as_ref().chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('%');
+    out
 }

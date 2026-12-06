@@ -19,6 +19,7 @@ Everything here is written in English. Start with `architecture.md` and `roadmap
 | [design-filters-and-resolver.md](design-filters-and-resolver.md) | Built: rspamd, ClamAV, a validating resolver |
 | [design-authoritative-dns.md](design-authoritative-dns.md) | Designed, review pending |
 | [design-webmail.md](design-webmail.md) | Designed, review pending |
+| [design-search.md](design-search.md) | Built: search in the headers (names, addresses, subject), trigram index, no accents |
 | [design-folder-sharing.md](design-folder-sharing.md) | Designed |
 | [design-swarm.md](design-swarm.md) | Plan for the owner's review: deploying on a Docker Swarm cluster (external PostgreSQL and S3, the edge on the Manager) |
 

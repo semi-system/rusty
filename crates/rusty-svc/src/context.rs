@@ -40,6 +40,8 @@ pub struct Context {
     pub audit: Arc<dyn rusty_store::AuditRepo>,
     /// The platform administrator's searches of the mail (docs/design-admin-search.md): run by the IMAP service, read by the admin web.
     pub searches: Arc<dyn rusty_store::SearchRepo>,
+    /// The mailbox repository itself, for what is done over every mailbox (the reading of the messages for the search).
+    pub mail: Arc<dyn rusty_store::repo::MailboxRepo>,
     /// What a person sends from the webmail (docs/design-webmail.md): written by the webmail, sent by the submission service.
     pub outbox: Arc<dyn rusty_store::OutboxRepo>,
     /// The calendars and address books (docs/design-caldav-carddav.md): kept by the DAV service, their old tombstones dropped by the garbage collector.
@@ -108,6 +110,7 @@ impl Context {
             queue: repos.queue.clone(),
             audit: repos.audit.clone(),
             searches: repos.searches.clone(),
+            mail: repos.mailbox.clone(),
             outbox: repos.outbox.clone(),
             dav: repos.dav.clone(),
             backups: repos.backups.clone(),

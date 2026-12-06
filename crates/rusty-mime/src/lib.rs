@@ -33,6 +33,54 @@ pub const MAX_ADDRESSES: usize = 100;
 pub const MAX_ID_BYTES: usize = 998;
 /// `Envelope::references` keeps only the last this many ids.
 pub const MAX_REFERENCES: usize = 32;
+/// `Envelope::search` is cut to at most this many bytes (on a char boundary).
+pub const MAX_SEARCH_BYTES: usize = 8192;
+
+/// The letters of one family, the plain one first: a text is searched without its accents ("bao cao" finds "Báo cáo", "Nguyen" finds "Nguyễn").
+const FAMILIES: [&str; 9] = [
+    "aàáảãạăằắẳẵặâầấẩẫậäåāą",
+    "eèéẻẽẹêềếểễệëēę",
+    "iìíỉĩịïîī",
+    "oòóỏõọôồốổỗộơờớởỡợöøō",
+    "uùúủũụưừứửữựüûū",
+    "yỳýỷỹỵÿ",
+    "dđ",
+    "cç",
+    "nñ",
+];
+
+fn plain(c: char) -> char {
+    if c.is_ascii() {
+        return c;
+    }
+    FAMILIES
+        .iter()
+        .find_map(|family| {
+            let mut letters = family.chars();
+            let first = letters.next()?;
+            letters.any(|x| x == c).then_some(first)
+        })
+        .unwrap_or(c)
+}
+
+/// A text as it is searched: lower case, without accents (a letter written as a base and a combining mark is read as the base). Both what is stored and what is asked go through it.
+pub fn fold(s: &str) -> String {
+    s.chars().flat_map(char::to_lowercase).filter(|c| !('\u{300}'..='\u{36f}').contains(c)).map(plain).collect()
+}
+
+/// The names and addresses of an address header, as words to search in.
+fn push_terms(out: &mut String, addr: Option<AddressList<'_>>) {
+    let Some(a) = addr else { return };
+    for x in a.mailboxes() {
+        for part in [x.name(), x.address()].into_iter().flatten() {
+            let part = clean_text(part, MAX_ADDRESS_FIELD_BYTES);
+            if !part.is_empty() {
+                out.push(' ');
+                out.push_str(&fold(&part));
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Envelope {
@@ -51,6 +99,8 @@ pub struct Envelope {
     /// The last [`MAX_REFERENCES`] valid ids (same rules as `message_id`), in header order.
     pub references: Vec<String>,
     pub date: Option<i64>,
+    /// What a search looks in: the subject and every name and address of From, To and Cc, [`fold`]ed and joined with spaces, at most [`MAX_SEARCH_BYTES`].
+    pub search: String,
 }
 
 /// The header section of `raw`: the bytes up to and including the first empty line
@@ -198,8 +248,19 @@ pub fn parse_envelope(raw: &[u8]) -> Result<Envelope> {
         .collect();
     references.reverse();
     let in_reply_to = raw_ids(msg.in_reply_to()).find_map(clean_id);
+    let subject = clean_text(msg.subject().unwrap_or_default(), MAX_SUBJECT_BYTES);
+    let mut search = fold(&subject);
+    for list in [msg.from(), msg.to(), msg.cc()] {
+        push_terms(&mut search, list);
+    }
+    let mut cut = search.len().min(MAX_SEARCH_BYTES);
+    while !search.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    search.truncate(cut);
     Ok(Envelope {
-        subject: clean_text(msg.subject().unwrap_or_default(), MAX_SUBJECT_BYTES),
+        search,
+        subject,
         from: join_addresses(msg.from()),
         to: join_addresses(msg.to()),
         message_id: msg.message_id().and_then(clean_id),

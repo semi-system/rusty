@@ -36,6 +36,9 @@ insecure_allow_unverified_tls = false      # explicit, loud opt-out (see 4)
 Created by `deploy/db/roles.sql` (run once per database as a superuser, idempotent, plain SQL, no password in it) and
 `crates/rusty-store/grants_pg.sql` (the privilege matrix, applied by `rustyctl db migrate` after the migrations).
 
+`roles.sql` also makes the extension `pg_trgm` (the trigram index of the search in the headers, `docs/design-search.md`; migration 0073 needs it). It is part of PostgreSQL's contrib packages: the official image has it, and a managed
+service or a distribution package may call it `postgresql-contrib`. Without it the migration fails and names the extension.
+
 | Role | Purpose | Rights |
 |---|---|---|
 | `rusty_migrator` | `rustyctl db migrate` only | owns the schema and every object; `CREATE` on schema `public`; the only role with DDL |

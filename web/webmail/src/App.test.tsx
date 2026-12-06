@@ -42,6 +42,7 @@ function api(over: Partial<Api> = {}): Api {
     signOut: vi.fn().mockResolvedValue(undefined),
     folders: vi.fn().mockResolvedValue(folders),
     messages: vi.fn().mockResolvedValue({ items: [item(2, 'Lunch', false), item(1, 'Hello', true)], next: null }),
+    search: vi.fn().mockResolvedValue({ items: [{ ...item(2, 'Lunch', false), folder: 1 }, { ...item(1, 'Hello', true), folder: 1 }], next: null }),
     message: vi.fn().mockResolvedValue(message),
     actions: vi.fn().mockResolvedValue({ applied: 1, missing: [] }),
     emptyFolder: vi.fn().mockResolvedValue(undefined),
@@ -110,7 +111,7 @@ describe('the webmail page', () => {
     fireEvent.click(await screen.findByText('Lunch'));
     expect(await screen.findByText(/Bring cash/)).toBeTruthy();
     await waitFor(() => expect(a.actions).toHaveBeenCalledWith([2], 'read'));
-    expect(a.messages).toHaveBeenCalledWith(1, undefined, undefined);
+    expect(a.messages).toHaveBeenCalledWith(1);
   });
 
   it('writes a reply to the sender with the message it answers, and says the message is queued', async () => {
@@ -476,14 +477,14 @@ describe('the webmail page', () => {
     localStorage.clear();
   });
 
-  it('searches the open folder, acts on several messages at once, and answers to the keys', async () => {
+  it('searches every folder, acts on several messages at once, and answers to the keys', async () => {
     const a = signedIn();
     render(() => <App api={a} />);
     await screen.findByText('Lunch');
     const box = screen.getByLabelText(en['search.label']) as HTMLInputElement;
     fireEvent.input(box, { target: { value: 'lun' } });
     fireEvent.submit(box.closest('form') as HTMLFormElement);
-    await waitFor(() => expect(a.messages).toHaveBeenLastCalledWith(1, undefined, 'lun'));
+    await waitFor(() => expect(a.search).toHaveBeenLastCalledWith('lun'));
     await screen.findByText('Hello');
     for (const c of screen.getAllByRole('checkbox')) fireEvent.click(c);
     fireEvent.click(screen.getByText(en['bulk.delete']));

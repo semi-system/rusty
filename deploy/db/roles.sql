@@ -43,6 +43,16 @@ BEGIN
 END
 $roles$;
 
+-- The trigram index of the search in the headers (migration 0073) needs this extension (it is shipped with PostgreSQL, in the contrib part of the official image). A server that does not offer it
+-- makes the migration say so; mail works without the search till it is there.
+DO $trgm$
+BEGIN
+  CREATE EXTENSION IF NOT EXISTS pg_trgm;
+EXCEPTION WHEN OTHERS THEN
+  RAISE WARNING 'pg_trgm could not be created (%): the search in the headers needs it', SQLERRM;
+END
+$trgm$;
+
 -- Role-level timeouts. The migrator runs long DDL; the runtime roles run short statements.
 ALTER ROLE rusty_app SET statement_timeout = '30s';
 ALTER ROLE rusty_app SET idle_in_transaction_session_timeout = '30s';
