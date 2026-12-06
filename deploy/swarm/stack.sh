@@ -888,7 +888,7 @@ cmd_verify_stack() {
 }
 
 # ---- backup, restore, upgrade ----------------------------------------------------------------------------------------------------------------------------------------------------------------
-# A dump of the database with the login that stays yours (pg_dump -Fc, from a container on a node: the same road the services take) and the sealing key. The S3 bucket is not in it: it is yours
+# A dump of the database with the login that stays yours (pg_dump -Fc, from a container on a node: the same road the services take) and the sealing key. The S3 bucket is not in it: it is yours The extension is left out: `prepare db` makes it (before a restore too), and the migrator that restores could not own it.
 # (or, with the default RustFS, the volume `s3data` on the node labelled s3=true): copy it the way you copy any bucket.
 # shellcheck disable=SC2120 # called without a directory by upgrade
 cmd_backup() { # [DIR] [--with-keys] [--with-blobs] [--keep N] | verify [FILE] | install-timer | fetch [TIME-STAMP|latest]
@@ -903,7 +903,7 @@ cmd_backup() { # [DIR] [--with-keys] [--with-blobs] [--keep N] | verify [FILE] |
   dir="$out/$(date -u +%Y%m%dT%H%M%SZ)"
   [ -r "$DB_ADMIN_PASSWORD_FILE" ] || die "backup: DB_ADMIN_PASSWORD_FILE is not readable"
   ( umask 077; mkdir -p "$dir" )
-  ( umask 077; pg_tool_as "pg_dump -Fc --no-owner" "$DB_ADMIN_USER" "$DB_ADMIN_PASSWORD_FILE" < /dev/null > "$dir/rusty.dump" ) || { rm -rf "$dir"; record_backup_run backup false - "pg_dump failed"; die "backup: pg_dump failed"; }
+  ( umask 077; pg_tool_as "pg_dump -Fc --no-owner --exclude-extension=pg_trgm" "$DB_ADMIN_USER" "$DB_ADMIN_PASSWORD_FILE" < /dev/null > "$dir/rusty.dump" ) || { rm -rf "$dir"; record_backup_run backup false - "pg_dump failed"; die "backup: pg_dump failed"; }
   [ -s "$dir/rusty.dump" ] || { rm -rf "$dir"; record_backup_run backup false - "the dump is empty"; die "backup: the dump is empty"; }
   # The sealing key opens the tenants' stored credentials that are IN the dump: it is kept apart from it unless you ask for both together.
   if [ "$keys" = 1 ] && [ -d "$STATE_DIR/keys" ]; then ( umask 077; cp -R "$STATE_DIR/keys" "$dir/keys" ); fi
