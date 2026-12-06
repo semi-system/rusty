@@ -368,3 +368,27 @@ async fn stale_snapshots_do_not_lose_flags_or_destroy_undeleted_messages() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_search_for_a_sender_or_subject_reads_only_the_messages_that_may_hold_it() {
+    for_each_backend(|b| async move {
+        let acc = b.account("alice@a.test", "pw").await;
+        let ctx = b.ctx().await;
+        // Two messages at most may be read: before the database told which ones may hold the words, a search among four failed.
+        let limits = Limits { search_scan_messages: 2, ..Limits::default() };
+        let mut c = Conn::open(handler_with(ctx.clone(), limits), true);
+        c.line().await;
+        c.login("alice@a.test", "pw").await;
+        let mb = b.mailbox(&ctx, acc).await;
+        for subject in ["Báo cáo", "Lunch", "Dinner", "Picnic"] {
+            deliver(&mb, 1, subject, "body").await;
+        }
+        c.ok("SELECT INBOX").await;
+        assert_eq!(c.ok("SEARCH SUBJECT picnic").await, ["* SEARCH 4"]);
+        assert_eq!(c.ok("SEARCH OR SUBJECT lunch SUBJECT dinner").await, ["* SEARCH 2 3"]);
+        assert_eq!(c.ok("SEARCH SUBJECT nothing").await, ["* SEARCH"]);
+        // Where the headers say nothing, the cost is the same as before.
+        assert!(c.cmd("SEARCH BODY body").await[0].contains("NO [LIMIT]"));
+    })
+    .await;
+}

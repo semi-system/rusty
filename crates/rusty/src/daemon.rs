@@ -331,6 +331,8 @@ async fn build(
         services.push(Box::new(rusty_svc::TransferService::new()));
         // So are the searches of the mail that a platform administrator asks for (off unless the platform setting is on).
         services.push(Box::new(rusty_svc::SearchService::new()));
+        // And the reading of the older messages for the search in the headers.
+        services.push(Box::new(rusty_svc::IndexService::new()));
         // And the moves of a mailbox from another IMAP server (they need `[unsealing]`: the password of the other server is a sealed secret).
         services.push(Box::new(rusty_svc::MigrationService::new()));
         // The test of the connection of a domain's backup S3 (docs/design-domain-backup.md): it needs the unsealing key, so only where the S3 opener exists.

@@ -89,6 +89,12 @@ fn migrations_from_0034_declare_their_compatibility_and_additive_ones_only_add()
         checked += 1;
         let sql = fs::read_to_string(&path).unwrap();
         let stmts = statements(&sql);
+        // An index built without blocking (`-- no-transaction`) is a file of its own with that one statement: a CONCURRENTLY build cannot run in a multi-statement file, so it carries no compatibility row (it
+        // changes nothing a binary reads).
+        if sql.lines().next().is_some_and(|l| l.trim() == "-- no-transaction") {
+            assert!(stmts.len() == 1 && (stmts[0].starts_with("create index concurrently") || stmts[0].starts_with("create unique index concurrently")), "{name}: a `-- no-transaction` migration is one CREATE INDEX CONCURRENTLY");
+            continue;
+        }
         let row = stmts.iter().find(|s| s.starts_with("insert into schema_compat")).unwrap_or_else(|| panic!("{name}: no `INSERT INTO schema_compat (version, min_binary)` row"));
         let values = row.split("values").nth(1).unwrap_or_else(|| panic!("{name}: the schema_compat row has no VALUES"));
         let nums: Vec<u64> = values.split(|c: char| !c.is_ascii_digit()).filter(|t| !t.is_empty()).map(|t| t.parse().unwrap()).collect();

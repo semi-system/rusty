@@ -301,6 +301,65 @@ fn needle(a: &[u8]) -> String {
     String::from_utf8_lossy(a).to_lowercase()
 }
 
+/// What a message must hold in its subject, sender or recipients to be a hit of a search: a sure superset (a message outside it is not a hit), so that a search can leave those messages out without reading
+/// them. Said as words, to be looked up in the database (docs/design-search.md).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Need {
+    Text(String),
+    All(Vec<Need>),
+    Any(Vec<Need>),
+}
+
+/// The need of `key`, or `None` when the key says nothing about the headers (a flag, the body, a date, a `NOT`): then every message may be a hit.
+pub fn header_need(key: &SearchKey) -> Option<Need> {
+    use SearchKey::*;
+    match key {
+        From(s) | To(s) | Cc(s) | Subject(s) => {
+            let text = needle(s);
+            (!text.is_empty()).then_some(Need::Text(text))
+        }
+        // Every key must fit: the keys that say nothing leave the others as they are.
+        And(keys) => {
+            let mut needs: Vec<Need> = keys.iter().filter_map(header_need).collect();
+            match needs.len() {
+                0 => None,
+                1 => needs.pop(),
+                _ => Some(Need::All(needs)),
+            }
+        }
+        // One may fit: a branch that says nothing lets every message through.
+        Or(x, y) => Some(Need::Any(vec![header_need(x)?, header_need(y)?])),
+        _ => None,
+    }
+}
+
+impl Need {
+    /// The words to look up, once each.
+    pub fn texts(&self) -> Vec<&str> {
+        let mut out = Vec::new();
+        self.collect(&mut out);
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    fn collect<'a>(&'a self, out: &mut Vec<&'a str>) {
+        match self {
+            Need::Text(t) => out.push(t),
+            Need::All(v) | Need::Any(v) => v.iter().for_each(|n| n.collect(out)),
+        }
+    }
+
+    /// Whether the message `id` may be a hit, given for each word the messages that may hold it.
+    pub fn fits(&self, sets: &std::collections::HashMap<String, std::collections::HashSet<rusty_core::MessageId>>, id: rusty_core::MessageId) -> bool {
+        match self {
+            Need::Text(t) => sets.get(t).is_some_and(|s| s.contains(&id)),
+            Need::All(v) => v.iter().all(|n| n.fits(sets, id)),
+            Need::Any(v) => v.iter().any(|n| n.fits(sets, id)),
+        }
+    }
+}
+
 /// Does deciding `key` ever need the message's bytes?
 pub fn needs_content(key: &SearchKey) -> bool {
     use SearchKey::*;

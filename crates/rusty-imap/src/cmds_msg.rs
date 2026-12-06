@@ -66,6 +66,7 @@ impl Session {
             }
         }
         let Some(sel) = self.sel.as_ref() else { return Ok(Done::bad("No mailbox selected")) };
+        let folder = sel.folder;
         let entries = sel.entries.clone();
         let bounds = Bounds { max_seq: u32::try_from(entries.len()).unwrap_or(u32::MAX), max_uid: entries.last().map_or(0, |e| e.uid) };
         // Keywords are read once for the whole folder only if a key asks for them.
@@ -80,10 +81,26 @@ impl Session {
             }
         }
         let content_needed = needs_content(criteria);
+        // A search for a sender, a recipient or a subject asks the database which messages may hold the words (it has them, in a form with an index): the others are not read.
+        let need = crate::search::header_need(criteria);
+        let mut sets: HashMap<String, std::collections::HashSet<MessageId>> = HashMap::new();
+        if let Some(n) = &need {
+            for text in n.texts() {
+                match mb.header_candidates(folder, text).await {
+                    Ok(ids) => {
+                        sets.insert(text.to_owned(), ids);
+                    }
+                    Err(e) => return Ok(Done::store(Op::Message, &e)),
+                }
+            }
+        }
         let (mut scanned_msgs, mut scanned_bytes) = (0usize, 0u64);
         let mut hits: Vec<u32> = Vec::new();
         for (i, e) in entries.iter().enumerate() {
             let seq = u32::try_from(i + 1).unwrap_or(u32::MAX);
+            if need.as_ref().is_some_and(|n| !n.fits(&sets, e.id)) {
+                continue;
+            }
             let kw: &[String] = keywords.get(&e.id).map_or(&[][..], Vec::as_slice);
             let facts = Facts { seq, uid: e.uid, flags: e.flags, keywords: kw, size: e.size, internal_date: e.date };
             let verdict = match eval(criteria, &facts, bounds, None) {

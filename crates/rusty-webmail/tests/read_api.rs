@@ -243,3 +243,29 @@ async fn the_html_of_a_message_is_served_only_for_a_sandboxed_frame_and_a_messag
     assert_eq!(call(r.addr, "GET", &format!("/api/v1/messages/{id}/html"), &[], None).await.status, 401);
     r.stop.cancel();
 }
+
+#[tokio::test]
+async fn a_search_looks_in_every_folder_without_accents_and_never_in_the_mail_of_another_account() {
+    let r = rig().await;
+    let cookie = sign_in(r.addr, "alice@one.test", "correct-horse-battery-1").await;
+    let c = [("Cookie", cookie.as_str())];
+    let found = |q: &'static str| {
+        let r = &r;
+        let c = &c;
+        async move {
+            let page = call(r.addr, "GET", &format!("/api/v1/search?q={q}"), c, None).await.json();
+            page["items"].as_array().unwrap().iter().map(|i| (i["subject"].as_str().unwrap().to_owned(), i["folder"].as_i64().unwrap())).collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(found("cafe").await, [("Café menu".to_owned(), 1)], "without the accent");
+    assert_eq!(found("sent").await, [("sent one".to_owned(), 2)], "in the Sent folder");
+    assert_eq!(found("NEWS").await, [("newsletter".to_owned(), 3)], "a part of a word, in a folder that is not the Inbox");
+    assert_eq!(found("bob").await.len(), 1, "a sender by name: the message `first`");
+    assert!(found("bob-secret").await.is_empty(), "the mail of another account is not there");
+    for bad in ["", "q=", "q=%zz", "q=a&extra=1", "q=a&before=0"] {
+        let path = if bad.is_empty() { "/api/v1/search".to_owned() } else { format!("/api/v1/search?{bad}") };
+        assert_eq!(call(r.addr, "GET", &path, &c, None).await.status, 400, "{bad}");
+    }
+    assert_eq!(call(r.addr, "GET", "/api/v1/search?q=a", &[], None).await.status, 401, "no session, no search");
+    r.stop.cancel();
+}

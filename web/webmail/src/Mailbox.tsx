@@ -96,7 +96,7 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
       setOpened(null);
       setPicked(new Set<number>());
       if (folder === OUTBOX || folder === SETTINGS || folder === AGENDA) return;
-      const page = await props.api.messages(folder, undefined, search() || undefined);
+      const page = search() === '' ? await props.api.messages(folder) : await props.api.search(search());
       // Another folder was opened while this one was being read: its answer must not be shown under that name.
       if (current() !== folder) return;
       setItems(page.items);
@@ -112,7 +112,7 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
       const f = current();
       const n = next();
       if (f === null || n === null) return;
-      const page = await props.api.messages(f, n, search() || undefined);
+      const page = search() === '' ? await props.api.messages(f, n) : await props.api.search(search(), n);
       if (current() !== f) return;
       setItems([...items(), ...page.items]);
       setNext(page.next);
@@ -490,6 +490,9 @@ export const Mailbox: Component<{ api: Api; address: string; onSignOut: () => vo
                         <span class="when">{when(i.date)}</span>
                       </span>
                       <span class="subject">{i.subject === '' ? t('list.nosubject') : i.subject}</span>
+                      <Show when={search() !== '' && i.folder !== undefined}>
+                        <span class="where">{(folders() ?? []).find((f) => f.id === i.folder)?.name}</span>
+                      </Show>
                       <Show when={i.flags.flagged}>
                         <span class="flag">
                           <Icon name="flag" />

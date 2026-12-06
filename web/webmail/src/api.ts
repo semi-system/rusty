@@ -39,6 +39,8 @@ export interface Item {
   date: number;
   size: number;
   flags: Flags;
+  /** Of a search: the folder it is in. */
+  folder?: number;
 }
 export interface Page {
   items: Item[];
@@ -182,6 +184,8 @@ export interface Api {
   signOut(): Promise<void>;
   folders(): Promise<Folder[]>;
   messages(folder: number, before?: number, q?: string): Promise<Page>;
+  /** The messages of every folder whose subject, sender or recipients hold the words (any case, accents or not). */
+  search(q: string, before?: number): Promise<Page>;
   createFolder(name: string): Promise<void>;
   renameFolder(id: number, name: string): Promise<void>;
   deleteFolder(id: number): Promise<void>;
@@ -284,6 +288,7 @@ export function createApi(doFetch: Fetch = (i, init) => fetch(i, init)): Api {
     },
     folders: async () => (await call<{ items: Folder[] }>('GET', '/api/v1/folders')).items,
     messages: (folder, before, q) => call<Page>('GET', `/api/v1/folders/${folder}/messages?limit=50${before === undefined ? '' : `&before=${before}`}${q ? `&q=${encodeURIComponent(q)}` : ''}`),
+    search: (q, before) => call<Page>('GET', `/api/v1/search?q=${encodeURIComponent(q)}${before === undefined ? '' : `&before=${before}`}`),
     createFolder: async (name) => {
       await call('POST', '/api/v1/folders', { name });
     },

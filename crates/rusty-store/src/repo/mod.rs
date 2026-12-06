@@ -84,7 +84,7 @@ pub use directory::{
 };
 pub use mailbox::{
     sql_text, Committed, DeliverEntry, Delivery, FlagUpdate, FolderCounts, FolderInfo, DeletedMessage, JobFence, MailboxRepo, MessageDetail,
-    NewMessage, RawRef,
+    NewMessage, RawRef, SearchHit,
 };
 pub(crate) use mailbox::{
     changes_since_generic, flag_update, counts_from_row, folder_from_row, FolderRow, check_batch_len, check_distinct_ids, check_purge_limit, depth_verdict, moved_refs, not_found_folder,

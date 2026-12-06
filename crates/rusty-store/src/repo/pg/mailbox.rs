@@ -9,6 +9,7 @@
 //! (only the transaction-local `set_config(.., true)` in `begin_write`), no temp tables, no
 //! advisory locks, no SQL-level `PREPARE`.
 
+use crate::SearchHit;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use async_trait::async_trait;
@@ -252,6 +253,7 @@ async fn insert_messages(
         (vec![], vec![], vec![], vec![], vec![]);
     let (mut subjects, mut froms, mut tos, mut hdrs, mut threads, mut flags) =
         (vec![], vec![], vec![], vec![], vec![], vec![]);
+    let mut searches: Vec<&str> = Vec::with_capacity(msgs.len());
     for (i, m) in msgs.iter().enumerate() {
         let id = first_id + i as i64;
         let slot = next_uid.get_mut(&m.folder.0).ok_or_else(not_found_folder)?;
@@ -272,6 +274,7 @@ async fn insert_messages(
         subjects.push(m.env.subject.as_str());
         froms.push(m.env.from.as_str());
         tos.push(m.env.to.as_str());
+        searches.push(m.env.search.as_str());
         hdrs.push(m.env.message_id.as_deref());
         threads.push(thread);
         flags.push(i64::from(m.flags.bits()));
@@ -282,13 +285,13 @@ async fn insert_messages(
     }
     sqlx::query(
         crate::repo::pg_lit("INSERT INTO messages (mailbox_id, id, folder_id, uid, blob_hash, blob_store_id, size, internal_date, \
-         subject, from_addr, to_addrs, message_id_hdr, thread_id, flags) \
+         subject, from_addr, to_addrs, message_id_hdr, thread_id, flags, search_text) \
          SELECT $1, t.id, t.folder_id, t.uid, t.blob_hash, $14, t.size, COALESCE($13::bigint, rs_now()), \
-                t.subject, t.from_addr, t.to_addrs, t.hdr, t.thread_id, t.flags \
+                t.subject, t.from_addr, t.to_addrs, t.hdr, t.thread_id, t.flags, t.search \
          FROM unnest($2::bigint[], $3::bigint[], $4::bigint[], $5::bytea[], $6::bigint[], \
-                     $7::text[], $8::text[], $9::text[], $10::text[], $11::bigint[], $12::bigint[]) \
+                     $7::text[], $8::text[], $9::text[], $10::text[], $11::bigint[], $12::bigint[], $15::text[]) \
               AS t(id, folder_id, uid, blob_hash, size, subject, from_addr, to_addrs, hdr, \
-                   thread_id, flags) \
+                   thread_id, flags, search) \
          ORDER BY t.id"),
     )
     .bind(mb)
@@ -305,6 +308,7 @@ async fn insert_messages(
     .bind(&flags)
     .bind(at)
     .bind(store)
+    .bind(&searches)
     .execute(&mut *c)
     .await?;
     if !delivery_ids.is_empty() {
@@ -1091,9 +1095,9 @@ impl MailboxRepo for PgRepo {
                 let seqs: Vec<i64> = (0..n).map(|k| first_seq + k).collect();
                 sqlx::query(
                     crate::repo::pg_lit("INSERT INTO messages (mailbox_id, id, folder_id, uid, blob_hash, blob_store_id, size, \
-                     internal_date, subject, from_addr, to_addrs, message_id_hdr, thread_id, flags) \
+                     internal_date, subject, from_addr, to_addrs, message_id_hdr, thread_id, flags, search_text) \
                      SELECT m.mailbox_id, t.new_id, $2, t.uid, m.blob_hash, m.blob_store_id, m.size, m.internal_date, \
-                            m.subject, m.from_addr, m.to_addrs, m.message_id_hdr, m.thread_id, m.flags \
+                            m.subject, m.from_addr, m.to_addrs, m.message_id_hdr, m.thread_id, m.flags, m.search_text \
                      FROM unnest($3::bigint[], $4::bigint[], $5::bigint[]) AS t(src, new_id, uid) \
                      JOIN messages m ON m.mailbox_id = $1 AND m.id = t.src AND m.deleted_at IS NULL \
                      ORDER BY t.new_id"),
@@ -1364,6 +1368,37 @@ impl MailboxRepo for PgRepo {
             .await
             .map_err(map_db_error)?;
         rows.into_iter().map(summary_from_row).collect()
+    }
+
+    async fn search_headers(&self, mb: MailboxId, folder: Option<FolderId>, patterns: &[String; 3], before: Option<i64>, limit: i64) -> Result<Vec<SearchHit>> {
+        let rows: Vec<(i64, i64, i64, i64, String, String, i64, i64, i64)> = sqlx::query_as(r(q::SEARCH_HEADERS))
+            .bind(mb.0)
+            .bind(folder.map(|f| f.0))
+            .bind(&patterns[0])
+            .bind(&patterns[1])
+            .bind(&patterns[2])
+            .bind(before)
+            .bind(limit)
+            .fetch_all(self.store.pool())
+            .await
+            .map_err(map_db_error)?;
+        rows.into_iter()
+            .map(|(id, uid, size, date, subject, from, flags, thread, folder)| Ok(SearchHit { summary: summary_from_row((id, uid, size, date, subject, from, flags, thread))?, folder: FolderId(folder) }))
+            .collect()
+    }
+
+    async fn header_candidates(&self, mb: MailboxId, folder: FolderId, pattern: &str) -> Result<Vec<i64>> {
+        sqlx::query_scalar(r(q::HEADER_CANDIDATES)).bind(mb.0).bind(folder.0).bind(pattern).fetch_all(self.store.pool()).await.map_err(map_db_error)
+    }
+
+    async fn unindexed(&self, limit: i64) -> Result<Vec<(AccountId, MailboxId, MessageId)>> {
+        let rows: Vec<(i64, i64, i64)> = sqlx::query_as(r(q::UNINDEXED)).bind(limit).fetch_all(self.store.pool()).await.map_err(map_db_error)?;
+        Ok(rows.into_iter().map(|(a, m, i)| (AccountId(a), MailboxId(m), MessageId(i))).collect())
+    }
+
+    async fn set_search_text(&self, mb: MailboxId, id: MessageId, text: &str) -> Result<()> {
+        sqlx::query(r(q::SET_SEARCH_TEXT)).bind(mb.0).bind(id.0).bind(text).execute(self.store.pool()).await.map_err(map_db_error)?;
+        Ok(())
     }
 
     async fn changes_since(&self, mb: MailboxId, seq: i64, limit: i64) -> Result<ChangePage> {

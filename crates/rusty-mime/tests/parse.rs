@@ -206,3 +206,25 @@ fn groups_are_flattened_and_name_only_entries_skipped() {
     .unwrap();
     assert_eq!(e.to, "x@example.com, y@example.com, z@example.com");
 }
+
+#[test]
+fn the_text_of_a_search_holds_subject_names_and_addresses_in_lower_case_and_without_accents() {
+    let e = p("From: Nguyễn Văn An <An@Example.com>\nTo: \"Trần, Bình\" <b@x.org>\nCc: carol@x.net\nSubject: Báo cáo tháng 11\n\nbody\n");
+    for part in ["nguyen van an", "an@example.com", "tran, binh", "b@x.org", "carol@x.net", "bao cao thang 11"] {
+        assert!(e.search.contains(part), "{part} in {:?}", e.search);
+    }
+    assert!(!e.search.contains("body"), "the body is not part of it");
+}
+
+#[test]
+fn fold_reads_the_vietnamese_letters_and_a_base_with_a_mark_as_their_plain_letters() {
+    assert_eq!(rusty_mime::fold("ĐÀO Hà Ngô Quyền"), "dao ha ngo quyen");
+    assert_eq!(rusty_mime::fold("a\u{301} e\u{323}\u{302}"), "a e");
+    assert_eq!(rusty_mime::fold("Müller Ça Señor"), "muller ca senor");
+}
+
+#[test]
+fn the_text_of_a_search_is_bounded() {
+    let long = format!("From: a@x.org\nSubject: {}\n\nb\n", "é".repeat(100_000));
+    assert!(p(&long).search.len() <= rusty_mime::MAX_SEARCH_BYTES);
+}

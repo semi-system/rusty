@@ -41,7 +41,7 @@ export const en = {
   'action.print': 'Print',
   'action.refresh': 'Refresh',
   'message.back': 'Back to the list',
-  'search.label': 'Search subject or sender',
+  'search.label': 'Search subject, sender or recipient',
   'search.none': 'No message matches.',
   'bulk.title': 'Selected messages',
   'bulk.count': '{count} selected',

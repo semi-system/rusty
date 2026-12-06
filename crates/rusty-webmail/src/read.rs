@@ -136,6 +136,50 @@ fn percent(v: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+#[derive(Serialize)]
+struct HitJson {
+    #[serde(flatten)]
+    item: ItemJson,
+    folder: i64,
+}
+
+#[derive(Serialize)]
+struct HitsJson {
+    items: Vec<HitJson>,
+    /// The `before` of the next page (the id of the oldest message returned), or `null` at the end.
+    next: Option<i64>,
+}
+
+/// `GET /api/v1/search?q=<text>&before=<id>`: the messages of every folder whose subject, sender or recipients (names and addresses) hold every word of `q` (the first three), whatever the case and the
+/// accents; newest first, [`DEFAULT_LIMIT`] at a time. A message stored before the search existed is found once the IMAP service has read it.
+async fn search(app: &WebmailApp, req: Request) -> Response {
+    let mb = match mailbox(app, &req).await {
+        Ok(m) => m,
+        Err(r) => return r,
+    };
+    let (mut text, mut before) = (None, None);
+    for (k, v) in query(&req) {
+        match (k.as_str(), v.parse::<i64>()) {
+            ("q", _) => match percent(&v).map(|t| t.trim().to_owned()).filter(|t| !t.is_empty() && t.chars().count() <= MAX_SEARCH) {
+                Some(t) => text = Some(t),
+                None => return error(400, "invalid"),
+            },
+            ("before", Ok(n)) if n >= 1 => before = Some(n),
+            _ => return error(400, "invalid"),
+        }
+    }
+    let Some(text) = text else { return error(400, "invalid") };
+    let limit = u32::try_from(DEFAULT_LIMIT).unwrap_or(50);
+    let mut hits = match mb.search_headers(&text, None, before, limit + 1).await {
+        Ok(h) => h,
+        Err(e) => return fail(&e),
+    };
+    let more = hits.len() > DEFAULT_LIMIT;
+    hits.truncate(DEFAULT_LIMIT);
+    let next = more.then(|| hits.last().map(|h| h.summary.id.0)).flatten();
+    json(&HitsJson { items: hits.into_iter().map(|h| HitJson { folder: h.folder.0, item: item(h.summary) }).collect(), next })
+}
+
 /// `GET /api/v1/folders/{f}/messages?before=<uid>&limit=<n>&q=<text>`: the newest messages first; with `q`, those whose subject or sender holds it, whatever the case.
 async fn messages(app: &WebmailApp, req: Request) -> Response {
     let mb = match mailbox(app, &req).await {
@@ -369,6 +413,7 @@ pub fn routes(app: Arc<WebmailApp>, router: Router) -> Router {
         }};
     }
     let router = route!(router, "/api/v1/folders", folders);
+    let router = route!(router, "/api/v1/search", search);
     let router = route!(router, "/api/v1/folders/{f}/messages", messages);
     let router = route!(router, "/api/v1/messages/{m}", message);
     let router = route!(router, "/api/v1/messages/{m}/raw", raw);
