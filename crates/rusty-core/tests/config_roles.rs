@@ -218,3 +218,28 @@ fn the_dav_section_names_no_origin_and_trusts_only_the_edge() {
     assert!(!Role::Dav.uses_blobs());
     assert!(StartupConfig::from_toml_str_for(Role::Dav, &format!("{}[unsealing]\nkey_files = []\n", file(allowed(Role::Dav)))).is_err());
 }
+
+/// Every leaf of `t` as an environment variable of `role` (`RUSTY_<ROLE>__A__B`), the value written as TOML.
+fn as_env(prefix: &str, t: &toml::Table, out: &mut Vec<(String, String)>) {
+    for (k, v) in t {
+        let name = format!("{prefix}{}", k.to_ascii_uppercase());
+        match v {
+            toml::Value::Table(inner) if inner.is_empty() => out.push((name, "{}".to_owned())),
+            toml::Value::Table(inner) => as_env(&format!("{name}__"), inner, out),
+            other => out.push((name, other.to_string())),
+        }
+    }
+}
+
+#[test]
+fn the_environment_of_a_role_gives_the_same_configuration_as_its_file() {
+    for role in ROLES {
+        let text = file(allowed(role));
+        let table: toml::Table = text.parse().unwrap();
+        let mut vars = Vec::new();
+        as_env(&format!("RUSTY_{}__", role.name().to_ascii_uppercase().replace('-', "_")), &table, &mut vars);
+        let from_env = StartupConfig::from_env_for(role, &vars).unwrap_or_else(|e| panic!("{}: {e}", role.name()));
+        let from_file = StartupConfig::from_toml_str_for(role, &text).unwrap();
+        assert_eq!(format!("{from_env:?}"), format!("{from_file:?}"), "{}", role.name());
+    }
+}
