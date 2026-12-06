@@ -279,6 +279,9 @@ pub async fn collect(b: &Backend, p: &stmts::Probe) -> Vec<Shape> {
     other!("GcRepo", "purge_deliveries_batch", true,
         Some(("DELETE FROM deliveries", "DELETE FROM deliveries")), None,
         g.purge_deliveries_batch(i64::MAX, 1000));
+    other!("GcRepo", "purge_change_log_batch", true,
+        Some(("DELETE FROM change_log", "DELETE FROM change_log")), None,
+        g.purge_change_log_batch(0, 1000));
     other!("GcRepo", "purge_capabilities_batch", true,
         Some(("DELETE FROM capabilities", "DELETE FROM capabilities")), None,
         g.purge_capabilities_batch(i64::MAX, 1000));

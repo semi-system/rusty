@@ -151,6 +151,11 @@ impl Selected {
         let mut too_many = false;
         loop {
             let page = mb.changes_since(last, MAX_PAGE).await?;
+            // The log keeps only the latest changes (see `CHANGE_LOG_KEEP`): when the first one is not the next after the cursor, some were removed, and the folder is read again.
+            if last == self.cursor && page.changes.first().is_some_and(|c| c.seq > last + 1) {
+                too_many = true;
+                break;
+            }
             for c in &page.changes {
                 last = c.seq;
                 match c.item {

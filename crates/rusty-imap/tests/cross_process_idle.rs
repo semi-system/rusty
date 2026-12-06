@@ -196,3 +196,23 @@ async fn a_delivery_made_while_the_feed_was_down_is_found_after_the_resync() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_session_behind_a_pruned_change_log_reads_the_folder_again() {
+    for_each_backend(|b| async move {
+        b.account("alice@a.test", "pw").await;
+        let imap_ctx = b.ctx().await;
+        let smtp_ctx = b.ctx().await;
+        let mut c = Conn::open(handler(imap_ctx), true);
+        c.line().await;
+        c.login("alice@a.test", "pw").await;
+        c.ok("SELECT INBOX").await;
+        smtp_deliver(&smtp_ctx, "alice@a.test", "one").await;
+        smtp_deliver(&smtp_ctx, "alice@a.test", "two").await;
+        // The garbage collector removed the older of the two changes: the session cannot replay what happened, so it must not count only the newer one.
+        Fixtures::of(&b.store).run("DELETE FROM change_log WHERE seq = (SELECT min(seq) FROM change_log WHERE kind = 'message')", &[]).await;
+        let lines = c.ok("NOOP").await;
+        assert!(lines.iter().any(|l| l == "* 2 EXISTS"), "{}: {lines:?}", b.name);
+    })
+    .await;
+}

@@ -99,6 +99,22 @@ fn write_section(out: &mut Vec<u8>, s: &Option<Section>) {
 /// How many bodies are read at once, and the largest one read ahead (together at most a megabyte held).
 const AHEAD: usize = 8;
 const AHEAD_SIZE: u64 = 128 * 1024;
+/// How much of a large message is read when only its header is wanted.
+const HEAD_PREFIX: usize = 64 * 1024;
+
+/// The start of the message, or all of it when the header does not end within the start.
+async fn head_of(mb: &rusty_store::Mailbox, id: MessageId) -> Result<bytes::Bytes, Error> {
+    let head = mb.get_raw_prefix(id, HEAD_PREFIX).await?;
+    if head.windows(4).any(|w| w == b"
+
+") || head.windows(2).any(|w| w == b"
+
+") {
+        Ok(head)
+    } else {
+        mb.get_raw(id).await
+    }
+}
 
 impl Session {
     pub(crate) fn pick(&self, set: &SeqSet, uid: bool) -> Vec<usize> {
@@ -194,6 +210,13 @@ impl Session {
                     | FetchItem::Rfc822Text
             )
         });
+        // Only the header of the message is asked for (the sync of a client asks for the headers of everything): the first bytes of a large message are read, not the whole of it.
+        let head_only = needs_raw
+            && wanted.iter().all(|i| match i {
+                FetchItem::BodyExt { section: Some(Section::Header(None) | Section::HeaderFields(None, _) | Section::HeaderFieldsNot(None, _)), .. } => true,
+                FetchItem::BodyExt { .. } | FetchItem::Body | FetchItem::BodyStructure | FetchItem::Rfc822 | FetchItem::Rfc822Text => false,
+                _ => true,
+            });
         let sets_seen = wanted.iter().any(|i| {
             matches!(i, FetchItem::BodyExt { peek: false, .. } | FetchItem::Rfc822 | FetchItem::Rfc822Text)
         });
@@ -239,6 +262,7 @@ impl Session {
                 let raw = if needs_raw {
                     let read = match ahead.remove(&entry.id) {
                         Some(r) => r,
+                        None if head_only && entry.size > HEAD_PREFIX as u64 => head_of(&mb, entry.id).await,
                         None => mb.get_raw(entry.id).await,
                     };
                     match read {

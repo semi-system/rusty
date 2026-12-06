@@ -888,7 +888,7 @@ cmd_verify_stack() {
 }
 
 # ---- backup, restore, upgrade ----------------------------------------------------------------------------------------------------------------------------------------------------------------
-# A dump of the database with the login that stays yours (pg_dump -Fc, from a container on a node: the same road the services take) and the sealing key. The S3 bucket is not in it: it is yours
+# A dump of the database with the login that stays yours (pg_dump -Fc, from a container on a node: the same road the services take) and the sealing key. The S3 bucket is not in it: it is yours The extension is left out: `prepare db` makes it (before a restore too), and the migrator that restores could not own it.
 # (or, with the default RustFS, the volume `s3data` on the node labelled s3=true): copy it the way you copy any bucket.
 # shellcheck disable=SC2120 # called without a directory by upgrade
 cmd_backup() { # [DIR] [--with-keys] [--with-blobs] [--keep N] | verify [FILE] | install-timer | fetch [TIME-STAMP|latest]
@@ -903,7 +903,7 @@ cmd_backup() { # [DIR] [--with-keys] [--with-blobs] [--keep N] | verify [FILE] |
   dir="$out/$(date -u +%Y%m%dT%H%M%SZ)"
   [ -r "$DB_ADMIN_PASSWORD_FILE" ] || die "backup: DB_ADMIN_PASSWORD_FILE is not readable"
   ( umask 077; mkdir -p "$dir" )
-  ( umask 077; pg_tool_as "pg_dump -Fc --no-owner" "$DB_ADMIN_USER" "$DB_ADMIN_PASSWORD_FILE" < /dev/null > "$dir/rusty.dump" ) || { rm -rf "$dir"; record_backup_run backup false - "pg_dump failed"; die "backup: pg_dump failed"; }
+  ( umask 077; pg_tool_as "pg_dump -Fc --no-owner --exclude-extension=pg_trgm" "$DB_ADMIN_USER" "$DB_ADMIN_PASSWORD_FILE" < /dev/null > "$dir/rusty.dump" ) || { rm -rf "$dir"; record_backup_run backup false - "pg_dump failed"; die "backup: pg_dump failed"; }
   [ -s "$dir/rusty.dump" ] || { rm -rf "$dir"; record_backup_run backup false - "the dump is empty"; die "backup: the dump is empty"; }
   # The sealing key opens the tenants' stored credentials that are IN the dump: it is kept apart from it unless you ask for both together.
   if [ "$keys" = 1 ] && [ -d "$STATE_DIR/keys" ]; then ( umask 077; cp -R "$STATE_DIR/keys" "$dir/keys" ); fi
@@ -923,14 +923,21 @@ cmd_backup() { # [DIR] [--with-keys] [--with-blobs] [--keep N] | verify [FILE] |
   record_backup_run backup true "$(wc -c < "$dir/rusty.dump")" "$([ "$blobs" = 1 ] && echo "with the mail of the RustFS volume" || echo "database only"), $where"
   if [ "$blobs" = 1 ]; then echo "backup: $dir ($(wc -c < "$dir/rusty.dump") bytes of database,$(wc -c < "$dir/blobs.tar.gz") bytes of mail)."
   else echo "backup: $dir ($(wc -c < "$dir/rusty.dump") bytes of database). The S3 bucket is not in it (add --with-blobs for the RustFS of the stack)."; fi
-  # Keep the newest N (only directories this tool made: a timestamp as the name).
-  if [ "$keep" -gt 0 ] && [ "$blobrc" = 0 ]; then
+  # Keep the newest N (only directories this tool made: a timestamp as the name). The copy of the RustFS volume is the whole mail each time, so only the newest BACKUP_BLOBS_KEEP backups keep theirs (mail is
+  # added and not changed, so the newest copy holds what an older database dump refers to); the older ones keep their database dump alone.
+  local bkeep="${BACKUP_BLOBS_KEEP:-3}"
+  [[ "$bkeep" =~ ^[1-9][0-9]*$ ]] || bkeep=3
+  if [ "$blobrc" = 0 ] && { [ "$keep" -gt 0 ] || [ "$blobs" = 1 ]; }; then
     local old n=0 d
     # The directories of this tool, newest first (the names sort as the times do); the glob matches only a time stamp.
     for d in $(printf '%s\n' "$out"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z | sort -r); do
       [ -d "$d" ] || continue
       n=$((n + 1))
-      [ "$n" -le "$keep" ] || { old="${d##*/}"; rm -rf "${out:?}/$old"; echo "backup: removed the old backup $old"; }
+      if [ "$keep" -gt 0 ] && [ "$n" -gt "$keep" ]; then
+        old="${d##*/}"; rm -rf "${out:?}/$old"; echo "backup: removed the old backup $old"
+      elif [ "$n" -gt "$bkeep" ] && [ -f "$d/blobs.tar.gz" ]; then
+        rm -f "$d/blobs.tar.gz"; echo "backup: removed the copy of the mail of ${d##*/} (only the newest $bkeep keep one)"
+      fi
     done
   fi
   [ "$blobrc" = 0 ] || die "backup: the database is in $dir, but the mail of the RustFS volume is NOT"

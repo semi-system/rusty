@@ -56,6 +56,7 @@ database) and are fixed. Repeat the drill after any change to the stack, on a co
 ./rusty-swarm backup [--with-keys] [--with-blobs] [--keep N]   # a dump of the database in STATE_DIR/backups/<time>/ (and, with --with-blobs, the RustFS volume of the stack)
 ./rusty-swarm backup verify [FILE]                              # the drill: the newest dump (or FILE) is restored into a scratch database next to the real one, read, and dropped
 ./rusty-swarm backup install-timer                              # every night at 02:30: backup --keep BACKUP_KEEP (default 14), then verify; needs systemd and a Manager reached as `local`
+# with --with-blobs (RustFS in the stack) each backup holds a whole copy of the mail, so only the newest BACKUP_BLOBS_KEEP (default 3) keep it; the older ones keep their database dump (mail is added, not changed)
 ./rusty-swarm backup fetch [TIME-STAMP|latest]                  # bring a copy back from the bucket (BACKUP_S3_*), decrypted and checked, into STATE_DIR/backups/<time>/
 ```
 

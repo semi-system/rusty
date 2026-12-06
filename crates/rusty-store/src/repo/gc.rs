@@ -114,6 +114,8 @@ pub trait GcRepo: Send + Sync {
     async fn expunge_by_retention(&self, now: i64, limit: i64) -> Result<u64>;
     /// Delete up to `limit` `deliveries` rows with `created_at < older_than`.
     async fn purge_deliveries_batch(&self, older_than: i64, limit: i64) -> Result<u64>;
+    /// Delete up to `limit` `change_log` rows that are more than `keep` changes behind the newest one of their mailbox. A session that is older than that finds a gap and reads the folder again.
+    async fn purge_change_log_batch(&self, keep: i64, limit: i64) -> Result<u64>;
     /// Delete up to `limit` capabilities that expired or were revoked before `older_than`.
     async fn purge_capabilities_batch(&self, older_than: i64, limit: i64) -> Result<u64>;
     /// Work on ONE closed account whose `closed_at` is before `older_than`: delete up to `limit` messages of its mailbox, and when none are left delete the account (its mailbox, folders,

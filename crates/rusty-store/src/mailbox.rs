@@ -858,6 +858,12 @@ impl Mailbox {
         self.blobs.store(r.store).await?.get(&r.blob).await
     }
 
+    /// The first `max` bytes of the message (all of it when shorter), read without the rest where the store can; the bytes are not checked against the hash.
+    pub async fn get_raw_prefix(&self, id: MessageId, max: usize) -> Result<Bytes> {
+        let r = self.repo.get_raw_ref(self.id, id).await?;
+        self.blobs.store(r.store).await?.get_prefix(&r.blob, max).await
+    }
+
     /// Keywords of the live messages among `ids` in one call (`1..=MAX_BATCH` ids, else `Invalid`);
     /// messages without keywords are absent from the map.
     pub async fn keywords_many(

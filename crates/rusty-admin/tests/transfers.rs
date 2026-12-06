@@ -6,22 +6,6 @@ mod common;
 use common::*;
 use serde_json::json;
 
-/// The body of a response that came in chunks (the raw reader of the tests does not undo them).
-fn dechunk(body: &str) -> String {
-    let mut out = String::new();
-    let mut rest = body;
-    while let Some((size, after)) = rest.split_once("\r\n") {
-        let n = usize::from_str_radix(size.trim(), 16).unwrap_or(0);
-        if n == 0 {
-            break;
-        }
-        out.push_str(&after[..n]);
-        rest = after[n..].trim_start_matches("\r\n");
-    }
-    out
-}
-
-
 async fn setup() -> (Rig, Client, i64) {
     let r = rig().await;
     make_admin(&r, "root@home.test", false).await;
@@ -48,10 +32,12 @@ async fn an_export_is_asked_for_by_a_platform_administrator_and_its_file_is_stre
     assert_eq!((taken.id, taken.account), (id, alice));
     assert!(repo.add_chunk(id, 0, b"From MAILER-DAEMON x\nSubject: a\n\n", 1 << 20).await.unwrap());
     assert!(repo.add_chunk(id, 1, b"body\n\n", 1 << 20).await.unwrap());
-    repo.finish(id, "done", 40, 1, 0, None).await.unwrap();
+    repo.finish(id, "done", 39, 1, 0, None).await.unwrap();
     let got = c.get(&format!("/api/v1/transfers/{id}/download")).await;
     assert_eq!(got.status, 200);
-    assert_eq!(dechunk(&got.body), "From MAILER-DAEMON x\nSubject: a\n\nbody\n\n");
+    // The length is declared, so a file that breaks off halfway is an error for the downloader, not a short file that looks whole.
+    assert_eq!(got.header("content-length").as_deref(), Some("39"));
+    assert_eq!(got.body, "From MAILER-DAEMON x\nSubject: a\n\nbody\n\n");
     assert!(got.header("content-disposition").is_some_and(|h| h.starts_with("attachment; filename=\"mailbox-")), "{:?}", got.header("content-disposition"));
     assert_eq!(got.header("cache-control").as_deref(), Some("no-store"));
     let listed = c.get("/api/v1/accounts/alice@one.test/transfers").await;

@@ -63,6 +63,9 @@ pub const DEFAULT_GC_GRACE: Duration = Duration::from_secs(24 * 3600);
 pub const MIN_GC_GRACE: Duration = Duration::from_secs(3600);
 /// How long a delivery id is remembered by default.
 pub const DELIVERY_RETENTION_SECS: i64 = 7 * 86400;
+
+/// How many of the latest changes of a mailbox are kept in `change_log`. An IMAP session that is further behind than this reads its folder again instead of replaying the changes.
+pub const CHANGE_LOG_KEEP: i64 = 10_000;
 /// How long a dead (expired or revoked) capability row is kept by default.
 pub const CAPABILITY_RETENTION_SECS: i64 = 86400;
 
@@ -315,6 +318,23 @@ impl Gc {
         self.purge_deliveries_at(now, DELIVERY_RETENTION_SECS).await
     }
 
+    /// Delete the `change_log` rows that are more than `keep` changes behind the newest of their mailbox, in batches. Returns how many.
+    pub async fn purge_change_log(&self, keep: i64) -> Result<u64> {
+        let mut total = 0u64;
+        loop {
+            let n = self.repo.purge_change_log_batch(keep.max(0), PURGE_BATCH).await?;
+            total += n;
+            if n < PURGE_BATCH as u64 {
+                return Ok(total);
+            }
+        }
+    }
+
+    /// [`purge_change_log`](Self::purge_change_log) with [`CHANGE_LOG_KEEP`].
+    pub async fn purge_change_log_default(&self) -> Result<u64> {
+        self.purge_change_log(CHANGE_LOG_KEEP).await
+    }
+
     /// Delete `capabilities` rows that are dead before `older_than` (unix seconds): `expires_at
     /// < older_than` or `revoked_at < older_than`, in batches. A live row (unexpired,
     /// unrevoked) is never touched while `older_than` is not in the future.
@@ -503,7 +523,7 @@ impl Gc {
             report.rows_deleted += deleted.len() as u64;
             // Files go only AFTER the row deletion committed.
             for hash in deleted {
-                match blobs.delete_if_older(&hash, cutoff).await {
+                match self.delete_file(blobs, &hash, cutoff, report).await {
                     Ok(true) => report.files_deleted += 1,
                     Ok(false) => {}
                     Err(e) => report
@@ -514,6 +534,23 @@ impl Gc {
                 return Ok(());
             }
         }
+    }
+
+    /// Delete the file of a blob nobody refers to. A store cannot test the age and delete in one step, so a delivery of the same bytes may put the file again between the two; its row is not yet there to
+    /// protect it. The bytes are read first, and when a row exists after the delete they are written back (the window that is left is the time between a put and the commit of its row).
+    async fn delete_file(&self, blobs: &dyn BlobStore, hash: &BlobHash, cutoff: SystemTime, report: &mut GcReport) -> Result<bool> {
+        let kept = blobs.get(hash).await.ok();
+        let deleted = blobs.delete_if_older(hash, cutoff).await?;
+        if deleted {
+            if let Some(bytes) = kept {
+                if self.repo.blob_row_exists(self.store, hash).await.unwrap_or(false) {
+                    blobs.put(bytes).await?;
+                    report.error(|| format!("blob {}: a delivery took it again while it was collected; written back", hash.as_str()));
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(deleted)
     }
 
     /// Phase 2: files that have no `blobs` row, one shard at a time.
@@ -565,7 +602,7 @@ impl Gc {
                         continue;
                     }
                 }
-                match blobs.delete_if_older(&hash, cutoff).await {
+                match self.delete_file(blobs, &hash, cutoff, report).await {
                     Ok(true) => report.files_deleted += 1,
                     Ok(false) => {}
                     Err(e) => report.error(|| {

@@ -54,6 +54,9 @@ async fn the_platform_store_works_over_a_plain_http_private_endpoint_with_keys_f
     let body = Bytes::from(vec![5u8; 200_000]);
     let h = store.put(body.clone()).await.unwrap();
     assert_eq!(store.get(&h).await.unwrap(), body);
+    // A range of the object: the start of it, and all of it when the range is longer.
+    assert_eq!(store.get_prefix(&h, 1000).await.unwrap(), body.slice(..1000));
+    assert_eq!(store.get_prefix(&h, 1_000_000).await.unwrap(), body);
     assert_eq!(store.list().await.unwrap().len(), 1);
     assert!(store.delete_if_older(&h, SystemTime::now() + Duration::from_secs(3600)).await.unwrap());
 

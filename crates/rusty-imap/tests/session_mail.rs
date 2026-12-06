@@ -392,3 +392,26 @@ async fn a_search_for_a_sender_or_subject_reads_only_the_messages_that_may_hold_
     })
     .await;
 }
+
+#[tokio::test]
+async fn the_header_of_a_large_message_is_read_without_its_body_and_a_long_header_is_still_whole() {
+    for_each_backend(|b| async move {
+        let acc = b.account("alice@a.test", "pw").await;
+        let (mut c, ctx) = logged_in(&b, "alice@a.test").await;
+        let mb = b.mailbox(&ctx, acc).await;
+        // 300 KB of body: only the start of it is read for a header.
+        deliver(&mb, 1, "big", &"x".repeat(300_000)).await;
+        // A header of more than 64 KiB, with the subject at its end: the start does not hold it, so the whole message is read.
+        let long = format!("X-Pad: {}\r\nSubject: late\r\nFrom: a@b.test\r\n\r\nbody\r\n", "p".repeat(70_000));
+        mb.append(rusty_core::FolderId(1), bytes::Bytes::from(long), rusty_core::Flags::empty()).await.unwrap();
+        c.ok("SELECT INBOX").await;
+        let l = c.ok("FETCH 1 (BODY.PEEK[HEADER.FIELDS (Subject)] ENVELOPE)").await;
+        assert!(l[0].contains("Subject: big\r\n") && l[0].contains("ENVELOPE (\"Fri, 06 Nov 2026 10:00:00 +0000\" \"big\""), "{}", l[0]);
+        let l = c.ok("FETCH 2 BODY.PEEK[HEADER.FIELDS (Subject)]").await;
+        assert!(l[0].contains("Subject: late\r\n"), "{}", &l[0][..l[0].len().min(200)]);
+        // A body that is asked for is the whole of it.
+        let l = c.ok("FETCH 1 BODY.PEEK[TEXT]<299990.10>").await;
+        assert!(l[0].contains("BODY[TEXT]<299990>"), "{}", &l[0][..l[0].len().min(200)]);
+    })
+    .await;
+}
