@@ -72,6 +72,13 @@ impl BlobStore for S3BlobStore {
         Ok(body)
     }
 
+    async fn get_prefix(&self, h: &BlobHash, max: usize) -> Result<Bytes> {
+        if max == 0 {
+            return Ok(Bytes::new());
+        }
+        Ok(self.client.get(&Self::key(h), Some((0, max as u64 - 1)), max).await?)
+    }
+
     async fn list_shard(&self, shard: u8) -> Result<Vec<BlobEntry>> {
         let prefix = format!("{shard:02x}/");
         let mut out = Vec::new();

@@ -109,6 +109,12 @@ pub trait BlobStore: Send + Sync {
     async fn put(&self, bytes: Bytes) -> Result<BlobHash>;
     async fn get(&self, h: &BlobHash) -> Result<Bytes>;
 
+    /// The first `max` bytes of the blob (all of it when it is shorter): a reader that wants only the header of a large message need not move the rest. A store that can ask for a range answers with the range, which is not checked against the name (the whole object is); the default reads it all.
+    async fn get_prefix(&self, h: &BlobHash, max: usize) -> Result<Bytes> {
+        let all = self.get(h).await?;
+        Ok(all.slice(..max.min(all.len())))
+    }
+
     /// Blobs whose hash starts with the two hex digits of `shard` (1/256 of the store), so a
     /// caller can walk the store with memory bounded by one shard. Entries that are not
     /// well-formed blobs (temporary or quarantine files, odd names, symlinks, directories)
