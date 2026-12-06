@@ -113,9 +113,9 @@ async fn build(core: &Core, peer: PeerInfo, req: hyper::Request<Incoming>) -> (R
     // A route for uploads: its own limit, a bounded number at once (held until the handler has answered), and a time limit on receiving, so that a slow sender does not keep a place.
     let large = upload.filter(|_| declared.is_none_or(|n| n > core.limits.max_body_bytes as u64));
     let (max, _place) = match &large {
-        Some(u) => match u.permits.clone().try_acquire_owned() {
-            Ok(p) => (u.max_bytes, Some(p)),
-            Err(_) => return (core.error(503, "busy"), true),
+        Some(u) => match u.take(peer.addr.ip()) {
+            Some(p) => (u.max_bytes, Some(p)),
+            None => return (core.error(503, "busy"), true),
         },
         None => (core.limits.max_body_bytes, None),
     };

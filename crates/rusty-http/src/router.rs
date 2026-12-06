@@ -52,7 +52,43 @@ struct Route {
 /// The bounds of a route that takes a large body.
 pub(crate) struct Upload {
     pub(crate) max_bytes: usize,
-    pub(crate) permits: Arc<tokio::sync::Semaphore>,
+    permits: Arc<tokio::sync::Semaphore>,
+    /// One address may hold at most half of the places (at least one): the route is open before the handler has checked the login, so one anonymous sender must not take them all.
+    per_ip: usize,
+    held: std::sync::Mutex<std::collections::HashMap<std::net::IpAddr, usize>>,
+}
+
+/// A place taken by one upload; it is given back when dropped.
+pub(crate) struct Place {
+    _permit: tokio::sync::OwnedSemaphorePermit,
+    upload: Arc<Upload>,
+    ip: std::net::IpAddr,
+}
+
+impl Upload {
+    /// Take a place for `ip`, or `None` when none is free or the address holds its share already.
+    pub(crate) fn take(self: &Arc<Self>, ip: std::net::IpAddr) -> Option<Place> {
+        let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+        let n = held.entry(ip).or_insert(0);
+        if *n >= self.per_ip {
+            return None;
+        }
+        let permit = self.permits.clone().try_acquire_owned().ok()?;
+        *n += 1;
+        Some(Place { _permit: permit, upload: self.clone(), ip })
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut held = self.upload.held.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = held.get_mut(&self.ip) {
+            *n -= 1;
+            if *n == 0 {
+                held.remove(&self.ip);
+            }
+        }
+    }
 }
 
 /// What the router decided about one request.
@@ -107,7 +143,7 @@ impl Router {
     pub fn route_upload(mut self, method: Method, pattern: &str, handler: Arc<dyn Handler>, max_bytes: usize, concurrent: usize) -> Router {
         self = self.route(method, pattern, handler);
         if let Some(r) = self.routes.last_mut() {
-            r.upload = Some(Arc::new(Upload { max_bytes, permits: Arc::new(tokio::sync::Semaphore::new(concurrent)) }));
+            r.upload = Some(Arc::new(Upload { max_bytes, permits: Arc::new(tokio::sync::Semaphore::new(concurrent)), per_ip: concurrent.div_ceil(2).max(1), held: Default::default() }));
         }
         self
     }
@@ -229,4 +265,22 @@ fn hex(b: u8) -> Option<u8> {
 /// Every segment of `path` as `(as sent, decoded)`, or `None` when the path is not acceptable.
 pub(crate) fn check_path(path: &str) -> Option<Vec<(String, String)>> {
     split(path)?.into_iter().map(|s| decode_segment(s).map(|d| (s.to_owned(), d))).collect()
+}
+
+#[cfg(test)]
+mod upload_tests {
+    use super::*;
+
+    #[test]
+    fn one_address_cannot_take_every_place() {
+        let up = Arc::new(Upload { max_bytes: 1, permits: Arc::new(tokio::sync::Semaphore::new(4)), per_ip: 2, held: Default::default() });
+        let a: std::net::IpAddr = "192.0.2.1".parse().unwrap();
+        let b: std::net::IpAddr = "192.0.2.2".parse().unwrap();
+        let (p1, _p2) = (up.take(a).unwrap(), up.take(a).unwrap());
+        assert!(up.take(a).is_none(), "a third place for the same address");
+        let (_q1, _q2) = (up.take(b).unwrap(), up.take(b).unwrap());
+        assert!(up.take(b).is_none(), "all four places are taken");
+        drop(p1);
+        assert!(up.take(a).is_some(), "a place given back is free again");
+    }
 }

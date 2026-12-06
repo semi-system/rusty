@@ -261,6 +261,7 @@ async fn download(app: &AdminApp, req: Request) -> Response {
     });
     let name = file_name(t.account);
     Response::streaming(200, body)
+        .with_header("content-length", t.size.to_string())
         .with_header("content-type", "application/mbox")
         .with_header("content-disposition", format!("attachment; filename=\"{name}\""))
         .with_header("cache-control", "no-store")
