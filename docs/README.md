@@ -13,6 +13,7 @@ Everything here is written in English. Start with `architecture.md` and `roadmap
 
 | Page | State |
 |---|---|
+| [design-single-service.md](design-single-service.md) | Proposal: one image and one service for the mail side, replicas kept, a database role per role |
 | [design-per-service-images.md](design-per-service-images.md) | Built: one binary and one image per service |
 | [design-admin-web.md](design-admin-web.md) | Built: the admin web (own binary, sessions in the key-value store, embedded assets, message catalogues) |
 | [design-s3-per-tenant.md](design-s3-per-tenant.md) | Built: blob stores per tenant |
