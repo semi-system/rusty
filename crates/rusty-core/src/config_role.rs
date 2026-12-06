@@ -91,7 +91,7 @@ impl Role {
         }
     }
 
-    fn allows(self, key: &str) -> bool {
+    pub(crate) fn allows(self, key: &str) -> bool {
         SHARED.contains(&key) || self.own().contains(&key)
     }
 }

@@ -67,6 +67,10 @@ pub(crate) fn env_table_for(role: Role, vars: &[(String, String)]) -> Result<Tab
     for prefix in [SHARED, own.as_str()] {
         for (name, raw) in vars {
             if let Some(path) = path_under(name, prefix)? {
+                // A shared variable is for the roles that use that key: the others pass it by (the file of a role has only its own keys). A role's own variable is never passed by: it is refused.
+                if prefix == SHARED && path.first().is_some_and(|k| !role.allows(k)) {
+                    continue;
+                }
                 insert(&mut table, &path, value_of(raw))?;
             }
         }
@@ -103,6 +107,14 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_variable_a_role_does_not_use_is_passed_by_and_its_own_is_refused() {
+        let shared = env_table_for(Role::Dav, &v(&[("RUSTY__BLOB_DIR", "/b"), ("RUSTY__HOSTNAME", "m.test")])).unwrap();
+        assert!(!shared.contains_key("blob_dir") && shared.contains_key("hostname"));
+        let own = StartupConfig::from_env_for(Role::Dav, &v(&[("RUSTY_DAV__BLOB_DIR", "/b")])).unwrap_err().to_string();
+        assert!(own.contains("[blob_dir] is not accepted"), "{own}");
+    }
+
+    #[test]
     fn a_role_with_a_dash_in_its_name_uses_an_underscore() {
         let t = env_table_for(Role::SmtpIn, &v(&[("RUSTY_SMTP_IN__SMTP__LISTEN_25", "0.0.0.0:25")])).unwrap();
         assert_eq!(t["smtp"]["listen_25"].as_str(), Some("0.0.0.0:25"));
@@ -118,7 +130,7 @@ mod tests {
     fn values_are_toml_and_plain_text_is_a_string() {
         let t = env_table_for(
             Role::Gc,
-            &v(&[("RUSTY__A__B", "true"), ("RUSTY__A__C", "25"), ("RUSTY__A__D", "[\"x\",\"y\"]"), ("RUSTY__A__E", "mail.one.test"), ("RUSTY__A__F", "\"123\""), ("RUSTY__A__G", "1\nh = 2")]),
+            &v(&[("RUSTY_GC__A__B", "true"), ("RUSTY_GC__A__C", "25"), ("RUSTY_GC__A__D", "[\"x\",\"y\"]"), ("RUSTY_GC__A__E", "mail.one.test"), ("RUSTY_GC__A__F", "\"123\""), ("RUSTY_GC__A__G", "1\nh = 2")]),
         )
         .unwrap();
         let a = &t["a"];
@@ -141,7 +153,7 @@ mod tests {
 
     #[test]
     fn an_empty_part_or_a_clash_of_depths_is_refused_without_the_value() {
-        for bad in [v(&[("RUSTY__A____B", "secret-value-1")]), v(&[("RUSTY__A", "secret-value-2"), ("RUSTY__A__B", "secret-value-3")])] {
+        for bad in [v(&[("RUSTY_GC__A____B", "secret-value-1")]), v(&[("RUSTY_GC__A", "secret-value-2"), ("RUSTY_GC__A__B", "secret-value-3")])] {
             let e = env_table_for(Role::Gc, &bad).unwrap_err().to_string();
             assert!(!e.contains("secret-value"), "{e}");
         }
