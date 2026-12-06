@@ -523,7 +523,7 @@ impl Gc {
             report.rows_deleted += deleted.len() as u64;
             // Files go only AFTER the row deletion committed.
             for hash in deleted {
-                match blobs.delete_if_older(&hash, cutoff).await {
+                match self.delete_file(blobs, &hash, cutoff, report).await {
                     Ok(true) => report.files_deleted += 1,
                     Ok(false) => {}
                     Err(e) => report
@@ -534,6 +534,23 @@ impl Gc {
                 return Ok(());
             }
         }
+    }
+
+    /// Delete the file of a blob nobody refers to. A store cannot test the age and delete in one step, so a delivery of the same bytes may put the file again between the two; its row is not yet there to
+    /// protect it. The bytes are read first, and when a row exists after the delete they are written back (the window that is left is the time between a put and the commit of its row).
+    async fn delete_file(&self, blobs: &dyn BlobStore, hash: &BlobHash, cutoff: SystemTime, report: &mut GcReport) -> Result<bool> {
+        let kept = blobs.get(hash).await.ok();
+        let deleted = blobs.delete_if_older(hash, cutoff).await?;
+        if deleted {
+            if let Some(bytes) = kept {
+                if self.repo.blob_row_exists(self.store, hash).await.unwrap_or(false) {
+                    blobs.put(bytes).await?;
+                    report.error(|| format!("blob {}: a delivery took it again while it was collected; written back", hash.as_str()));
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(deleted)
     }
 
     /// Phase 2: files that have no `blobs` row, one shard at a time.
@@ -585,7 +602,7 @@ impl Gc {
                         continue;
                     }
                 }
-                match blobs.delete_if_older(&hash, cutoff).await {
+                match self.delete_file(blobs, &hash, cutoff, report).await {
                     Ok(true) => report.files_deleted += 1,
                     Ok(false) => {}
                     Err(e) => report.error(|| {

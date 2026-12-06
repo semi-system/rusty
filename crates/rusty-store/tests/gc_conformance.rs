@@ -546,3 +546,61 @@ async fn the_change_log_keeps_only_the_latest_changes_of_each_mailbox() {
     })
     .await;
 }
+
+/// A store that, the first time the collector deletes, lets a delivery of the same bytes come first (its row and file are made) and then deletes the file anyway, as a store whose age test and delete are two steps can.
+struct Racy {
+    inner: Arc<dyn rusty_store::BlobStore>,
+    mailbox: rusty_store::Mailbox,
+    once: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl rusty_store::BlobStore for Racy {
+    async fn put(&self, b: Bytes) -> Result<BlobHash, rusty_core::Error> {
+        self.inner.put(b).await
+    }
+    async fn get(&self, h: &BlobHash) -> Result<Bytes, rusty_core::Error> {
+        self.inner.get(h).await
+    }
+    async fn list_shard(&self, s: u8) -> Result<Vec<rusty_store::BlobEntry>, rusty_core::Error> {
+        self.inner.list_shard(s).await
+    }
+    async fn delete_if_older(&self, h: &BlobHash, cutoff: SystemTime) -> Result<bool, rusty_core::Error> {
+        if !self.once.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            self.mailbox.append(rusty_core::FolderId(1), common::raw("gc-race", None), Flags::default()).await.unwrap();
+            return self.inner.delete_if_older(h, cutoff + Duration::from_secs(10 * 86_400)).await;
+        }
+        self.inner.delete_if_older(h, cutoff).await
+    }
+    async fn sweep_temp_before(&self, c: SystemTime) -> Result<u64, rusty_core::Error> {
+        self.inner.sweep_temp_before(c).await
+    }
+    async fn heal_quarantine(&self, c: SystemTime) -> Result<rusty_store::HealReport, rusty_core::Error> {
+        self.inner.heal_quarantine(c).await
+    }
+    async fn try_lock_gc(&self) -> Result<rusty_store::GcLock, rusty_core::Error> {
+        self.inner.try_lock_gc().await
+    }
+    fn fs_now(&self) -> SystemTime {
+        self.inner.fs_now()
+    }
+}
+
+#[tokio::test]
+async fn a_file_a_delivery_put_again_during_the_collection_is_written_back() {
+    for_each_backend(|b| async move {
+        let n = b.name;
+        let (_, _, mb) = acct(&b, "gcrace").await;
+        let m = mb.append(INBOX, common::raw("gc-race", None), Flags::default()).await.unwrap();
+        mb.expunge_many_at(&[m.id], 100).await.unwrap();
+        assert_eq!(mb.purge_deleted(i64::MAX).await.unwrap(), 1, "{n}");
+        let racy = Racy { inner: b.blobs.clone(), mailbox: mb.clone(), once: Default::default() };
+        let future = SystemTime::now() + Duration::from_secs(10 * 86_400);
+        b.gc().collect_blobs_at(&racy, Duration::from_secs(3600), future).await.unwrap();
+        let again = scalar(&b, "SELECT count(*) FROM blobs").await;
+        assert_eq!(again, 1, "{n}: the new delivery has its row");
+        let r = mb.get_raw_ref(mb.list_folder(INBOX, 0, 10).await.unwrap()[0].id).await.unwrap();
+        assert_eq!(b.blobs.get(&r.blob).await.expect("the file is still there").as_ref(), common::raw("gc-race", None).as_ref(), "{n}");
+    })
+    .await;
+}
