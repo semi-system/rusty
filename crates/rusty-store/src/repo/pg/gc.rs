@@ -234,6 +234,22 @@ impl GcRepo for PgRepo {
         Ok(n)
     }
 
+    async fn purge_change_log_batch(&self, keep: i64, limit: i64) -> Result<u64> {
+        let n = tx_retry!(self, None, |c| {
+            {
+                Ok(sqlx::query(
+                    crate::repo::pg_lit("DELETE FROM change_log WHERE (mailbox_id, seq) IN (\n                       SELECT c.mailbox_id, c.seq FROM change_log c JOIN mailboxes m ON m.id = c.mailbox_id \n                       WHERE c.seq < m.next_change_seq - $1 LIMIT $2)"),
+                )
+                .bind(keep)
+                .bind(limit)
+                .execute(&mut *c)
+                .await?
+                .rows_affected())
+            }
+        })?;
+        Ok(n)
+    }
+
     async fn purge_closed_account_batch(&self, older_than: i64, limit: i64) -> Result<ClosedAccountBatch> {
         let out = tx_retry!(self, None, |c| {
             {

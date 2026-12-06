@@ -63,6 +63,9 @@ pub const DEFAULT_GC_GRACE: Duration = Duration::from_secs(24 * 3600);
 pub const MIN_GC_GRACE: Duration = Duration::from_secs(3600);
 /// How long a delivery id is remembered by default.
 pub const DELIVERY_RETENTION_SECS: i64 = 7 * 86400;
+
+/// How many of the latest changes of a mailbox are kept in `change_log`. An IMAP session that is further behind than this reads its folder again instead of replaying the changes.
+pub const CHANGE_LOG_KEEP: i64 = 10_000;
 /// How long a dead (expired or revoked) capability row is kept by default.
 pub const CAPABILITY_RETENTION_SECS: i64 = 86400;
 
@@ -313,6 +316,23 @@ impl Gc {
     pub async fn purge_deliveries_default(&self) -> Result<u64> {
         let now = self.repo.db_now().await?;
         self.purge_deliveries_at(now, DELIVERY_RETENTION_SECS).await
+    }
+
+    /// Delete the `change_log` rows that are more than `keep` changes behind the newest of their mailbox, in batches. Returns how many.
+    pub async fn purge_change_log(&self, keep: i64) -> Result<u64> {
+        let mut total = 0u64;
+        loop {
+            let n = self.repo.purge_change_log_batch(keep.max(0), PURGE_BATCH).await?;
+            total += n;
+            if n < PURGE_BATCH as u64 {
+                return Ok(total);
+            }
+        }
+    }
+
+    /// [`purge_change_log`](Self::purge_change_log) with [`CHANGE_LOG_KEEP`].
+    pub async fn purge_change_log_default(&self) -> Result<u64> {
+        self.purge_change_log(CHANGE_LOG_KEEP).await
     }
 
     /// Delete `capabilities` rows that are dead before `older_than` (unix seconds): `expires_at

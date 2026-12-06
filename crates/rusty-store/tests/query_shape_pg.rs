@@ -101,6 +101,7 @@ const BUDGET: &[(&str, usize)] = &[
     ("purge_deleted_batch (1 message)", 7),
     ("expunge_by_retention (1 message)", 9),
     ("purge_deliveries_batch", 3),
+    ("purge_change_log_batch", 3),
     ("purge_capabilities_batch", 3),
     ("purge_closed_account_batch", 3),
 ];

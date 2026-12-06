@@ -524,3 +524,25 @@ async fn retention_rules_expunge_what_they_make_due_through_the_layers_and_nothi
     })
     .await;
 }
+
+#[tokio::test]
+async fn the_change_log_keeps_only_the_latest_changes_of_each_mailbox() {
+    for_each_backend(|b| async move {
+        let n = b.name;
+        let gc = b.gc();
+        let (_, _, mb) = acct(&b, "cl").await;
+        for i in 0..4u8 {
+            mb.deliver_at(INBOX, common::raw(&format!("c{i}"), None), Flags::default(), DeliveryId([i; 32]), 10).await.unwrap();
+        }
+        let before = scalar(&b, "SELECT count(*) FROM change_log").await;
+        assert!(before >= 4, "{n}");
+        assert_eq!(gc.purge_change_log(1_000_000).await.unwrap(), 0, "{n}: nothing is that far behind");
+        let latest = mb.latest_change_seq().await.unwrap();
+        assert_eq!(gc.purge_change_log(2).await.unwrap(), u64::try_from(before - 2).unwrap(), "{n}");
+        assert_eq!(scalar(&b, "SELECT count(*) FROM change_log").await, 2, "{n}");
+        // What is left is the newest two, and a reader behind them finds a gap: the first change is not the next one.
+        let page = mb.changes_since(0, 10).await.unwrap();
+        assert_eq!(page.changes.iter().map(|c| c.seq).collect::<Vec<_>>(), vec![latest - 1, latest], "{n}");
+    })
+    .await;
+}

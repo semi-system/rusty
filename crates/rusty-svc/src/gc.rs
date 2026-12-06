@@ -71,6 +71,10 @@ impl GcService {
             Ok(n) => s.deliveries_purged = n,
             Err(e) => step_failed(&mut s, "purge deliveries", &e),
         }
+        match ctx.gc.purge_change_log_default().await {
+            Ok(_) => {}
+            Err(e) => step_failed(&mut s, "purge change log", &e),
+        }
         match ctx.gc.purge_capabilities_default().await {
             Ok(n) => s.capabilities_purged = n,
             Err(e) => step_failed(&mut s, "purge capabilities", &e),
